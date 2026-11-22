@@ -66,3 +66,13 @@ unruled: D3 maxLines on the row — default leave out
 unruled: D4 glue space — default keep
 unruled: D5 pane Markdown after a drop — default accept
 unruled: D6 flaky store tests — default record and propose
+
+## Plan (2026-11-22): brief
+
+Rulings Q3 B, Q4 A and D1–D6 A (owner: "Go with reco"; `decisions.md`). Re-spiked on the ruled design. Brief frozen: `docs/plans/2026-11-22-skills-1tr4-row-width-cells/plan.md`.
+
+- `python3 freeze_check.py docs/plans/2026-11-22-skills-1tr4-row-width-cells/plan.md --repo .worktrees/1tr4-spike --listing <grep -n '^- Lesson (' docs/plans/lessons.md>` → `PASS`
+- Suite on the sketch: `318 pass` / `0 fail` / `Ran 318 tests across 1 file.`; the final tests on the base modules: `307 pass` / `11 fail` (W1–W5, W7–W9, W11–W13).
+- R2 `R2 titles 6 rows 30/30 differ 0`; R3 `R3 rows 968000/968000 bad 0` (base `bad 173637`, mutant m1 `bad 9489`); 16 mutants each killed; `mayJoin` misses 0 of 2,565 joins.
+
+unruled: none

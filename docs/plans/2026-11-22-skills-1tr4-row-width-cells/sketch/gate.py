@@ -69,9 +69,9 @@ def r3(tree):
     counts = {l.split()[0]: int(l.split()[1]) for l in g.stdout.splitlines() if len(l.split()) > 1 and l.split()[1].isdigit()}
     bad = sum(v for k, v in counts.items() if k != 'rows')
     rows = counts.get('rows', 0)
-    if rows < 101412:
-        print(f"R3 cannot run: graded {rows}/101412 rows (the probe's output was cut or did not parse)"); return 2
-    print(f"R3 rows {rows}/101412 bad {bad}")
+    if rows < 968000:
+        print(f"R3 cannot run: graded {rows}/968000 rows (the probe's output was cut or did not parse)"); return 2
+    print(f"R3 rows {rows}/968000 bad {bad}")
     return 0 if bad == 0 else 1
 
 if __name__ == '__main__':
