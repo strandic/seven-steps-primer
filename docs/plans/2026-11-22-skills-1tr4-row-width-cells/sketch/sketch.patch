@@ -1,7 +1,7 @@
-diff --git a/mods/shawarma-companion/README.md b/mods/shawarma-companion/README.md
+diff --git a/README.md b/README.md
 index 2494e48..d501172 100644
---- a/mods/shawarma-companion/README.md
-+++ b/mods/shawarma-companion/README.md
+--- a/README.md
++++ b/README.md
 @@ -76,7 +76,7 @@ If the marker, `plan.md` or `decisions.md` fails to read, or the plan folder doe
  
  The plan folder must be inside the marker's own tree: the tree root or a folder under it. The mod checks this in two steps. First it checks the path as written, after `.` and `..` are resolved. A path outside the tree as written counts as outside, and the mod makes no file call at it. Then it asks where the folder really is, with links followed, and checks that real path against the tree's real path. So a folder in the tree that links to a folder outside it counts as outside. To ask, the mod follows a link inside the tree to where it points. So that call can reach outside the tree, for example a slow network mount. The same holds for the pane's own real-path check and the 15-second check's question whether a folder exists. The mod finds each tree's real path once per turn. It asks for the folder's real path once each time the marker changes, and keeps the answer. It drops that answer when the folder is later found missing or unreadable, and asks again. If no real path comes back, the folder counts as outside, and the mod asks again at the next update. If no answer comes within 2 seconds, the folder counts as outside until the turn ends. So a call that never answers costs 2 seconds once per turn for each such folder or tree root, and once more after the marker is rewritten. If the mod cannot ask, for example because the folder does not exist, it lists and reads nothing in that folder for that update, and asks again at the next one. The row then says `plan dir not readable` when the folder exists, and `plan dir not found` when it does not. While the row says `plan dir not found`, the 15-second check lists and reads nothing in that folder. While it says `plan dir not readable`, each 15-second check runs a full update of the row: it asks where the folder really is first, as above, and lists it only when that is inside. The pane first asks where the folder really is. Outside the tree, it shows the `plan dir outside its tree` line. With no answer, it shows the plan as missing, and reads nothing there. Only when it finds the folder inside does the pane list and read it. For a `plan dir not found` row, the 15-second check only asks whether the folder exists, and an update runs when that changes or when the ask fails. Some limits follow. A marker path that names the tree through a different spelling counts as outside: an absolute path through a link, such as `/tmp/…` on macOS where the tree is under `/private/tmp/…`, or a path in a different letter case on a disk that ignores case. A real path in the marker can count as outside too, when git names the tree through a link. The markers the shawarma skill writes today are relative, so these cases do not come up with them. A link changed later, while the marker stays the same, is seen only when the marker is rewritten. If the plan folder is not inside, the row reads only `shawarma: <ticket>: plan dir outside its tree`, and the mod reads nothing in that folder. The pane adds the marker's path.
@@ -11,11 +11,11 @@ index 2494e48..d501172 100644
  
  The rows update after each Write, Edit, NotebookEdit or Bash call, at the end of each turn, and at session start. While a row or the more-row is shown, the mod also lists each tree's `.shawarma` folder and each shown plan folder every 15 seconds. So a marker, `plan.md` or `decisions.md` another session changes shows within 15 seconds, in the trees found at the last update. Two changes wait for this session's next tool call or turn end: a worktree added since the last update, and a marker rewritten with the same file time. The band keeps what it read from `plan.md` and `decisions.md` with each file's time. So in the band, a rewrite of either file that keeps the same file time is not seen until that time changes. The pane reads both files again each time it draws. When no row is shown, no check runs: a marker written outside the session shows at this session's next tool call or turn end. One exception: when an update fails as a whole while the check runs, the band shows nothing, and the check keeps running. The rows come back at the first check after the error clears.
  
-diff --git a/mods/shawarma-companion/hooks/model.ts b/mods/shawarma-companion/hooks/model.ts
-index 2441f7f..16251e4 100644
---- a/mods/shawarma-companion/hooks/model.ts
-+++ b/mods/shawarma-companion/hooks/model.ts
-@@ -194,12 +194,124 @@ export function order<R extends { tree: string; since: number; ticket: string }>
+diff --git a/hooks/model.ts b/hooks/model.ts
+index 2441f7f..f5fbe57 100644
+--- a/hooks/model.ts
++++ b/hooks/model.ts
+@@ -194,12 +194,157 @@ export function order<R extends { tree: string; since: number; ticket: string }>
   * Control characters (C0, DEL, C1), which a surface refuses to draw, and bidi
   * controls (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069), which can
   * reorder a row (lane 3a F5), and the line and paragraph separators U+2028,
@@ -30,23 +30,47 @@ index 2441f7f..16251e4 100644
      .replace(keepNewlines ? /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g : /[\u0000-\u001F\u007F-\u009F]/g, ' ')
      .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029]/g, ' ')
 +  if (!HIDDEN_ANY.test(spaced)) return spaced
++  // Only the clusters holding a hidden character change; the text between them is copied.
++  const clusters = GRAPHEMES.segment(spaced)
 +  let out = ''
++  let from = 0
 +  let last = ''
 +  let dropped = false
-+  for (const { segment } of GRAPHEMES.segment(spaced)) {
-+    const kept = keepVisible(segment)
-+    if (kept === '') {
-+      dropped = true
-+      continue
-+    }
++  const append = (piece: string, changed: boolean) => {
 +    // A dropped character must not join two clusters into one (an emoji and a
 +    // mark, two regional indicators into another flag): a space keeps them apart.
-+    const glue = (dropped || kept !== segment) && last !== '' && firstCluster(`${last}${kept}`) !== last ? ' ' : ''
-+    out += `${glue}${kept}`
-+    last = lastCluster(kept)
-+    dropped = false
++    const glue = (dropped || changed) && last !== '' && mayJoin(last, piece) && firstCluster(`${last}${String.fromCodePoint(piece.codePointAt(0) as number)}`) !== last ? ' ' : ''
++    out += `${glue}${piece}`
++    // A cluster that lost characters may now join the next one, as a dropped one does.
++    dropped = changed
 +  }
++  for (const match of spaced.matchAll(HIDDEN)) {
++    if (match.index < from) continue
++    const at = clusters.containing(match.index) as { segment: string; index: number }
++    if (at.index > from) {
++      append(spaced.slice(from, at.index), false)
++      last = (clusters.containing(at.index - 1) as { segment: string }).segment
++    }
++    const kept = keepVisible(at.segment)
++    if (kept === '') dropped = true
++    else {
++      append(kept, kept !== at.segment)
++      last = lastCluster(kept)
++    }
++    from = at.index + at.segment.length
++  }
++  if (from < spaced.length) append(spaced.slice(from), false)
 +  return out
++}
++
++/**
++ * Whether `next` may join the cluster `last` ends with: false only when `next`
++ * starts with printable ASCII and `last` does not end with a prepended mark
++ * (UAX #29 GB9b), the one rule that joins an ASCII character to what is before
++ * it. A cheap test before the exact one.
++ */
++export function mayJoin(last: string, next: string): boolean {
++  return !/^[\u0020-\u007E]/.test(next) || PREPENDED.test(last)
 +}
 +
 +/**
@@ -78,6 +102,7 @@ index 2441f7f..16251e4 100644
 +const HIDDEN_SRC = '[\\u00AD\\u034F\\u115F\\u1160\\u17B4\\u17B5\\u180B-\\u180F\\u200B-\\u200D\\u2060-\\u206F\\u3164\\uFE00-\\uFE0F\\uFEFF\\uFFA0\\uFFF0-\\uFFFB\\u{1107F}\\u{13430}-\\u{1343F}\\u{16FE4}\\u{1BCA0}-\\u{1BCA3}\\u{1D173}-\\u{1D17A}\\u{E0000}-\\u{E0FFF}]'
 +const HIDDEN = new RegExp(HIDDEN_SRC, 'gu')
 +const HIDDEN_ANY = new RegExp(HIDDEN_SRC, 'u')
++const PREPENDED = /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u0D4E\u{110BD}\u{110CD}\u{111C2}\u{111C3}\u{1193F}\u{11941}\u{11A84}-\u{11A89}\u{113D1}\u{11D46}\u{11F02}]$/u
 +const SELECTOR = /^[\u180B-\u180D\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u
 +const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 +const EMOJI_PREFIX = /^\p{RGI_Emoji}/v
@@ -85,6 +110,9 @@ index 2441f7f..16251e4 100644
 +const EMOJI_START = /^(?:[0-9#*]\uFE0F|[0-9#*]?\u20E3|\p{Regional_Indicator})/u
 +/** The host adds a cell to these when its table says 1 (research report §1, `e0r`). */
 +const HOST_PLUS_ONE = /[\u17A4\u17D8\u261D\u26F9\u270C\u270D\u2E3A\u2E3B\u3248-\u324F\u{1F3CB}\u{1F3CC}\u{1F574}\u{1F575}\u{1F590}\u{1F93B}\u{1F946}]/u
++/** The prepended concatenation marks, format characters drawn as a visible sign: 1 cell (lane A3). */
++const SHOWN_FORMAT = /^[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]$/u
++const REGIONAL = /^\p{Regional_Indicator}$/u
 +const ZERO = /^[\p{Mn}\p{Me}\p{Cf}\p{Default_Ignorable_Code_Point}]$/u
 +const SPACING_MARK = /^\p{Mc}$/u
 +/** East_Asian_Width W and F at Unicode 17.0.0, unassigned CJK defaults included: [first, last] pairs. */
@@ -106,18 +134,23 @@ index 2441f7f..16251e4 100644
 + * skills-1tr4: the cells one grapheme cluster takes, never fewer than the host
 + * counts where the research could see its rule. An RGI emoji, a keycap or a
 + * regional indicator the cluster starts with is 2; each other code point is 2
-+ * when wide, 0 when a non-spacing mark, format or ignorable character, 1 for a
-+ * spacing mark or any other. A cluster is at least 1 cell, at least 2 with
-+ * U+FE0F after its start, and 2 for a host-plus-one character the sum puts at 1.
++ * when wide or a regional indicator, 1 for a spacing mark or a visible format
++ * character (SHOWN_FORMAT), 0 for another non-spacing mark, format or ignorable
++ * character, 1 for any other. A cluster is at least 1 cell, at least 2 plus its
++ * spacing marks with U+FE0F after its start, and 2 for a host-plus-one character
++ * the sum puts at 1.
 + */
 +function clusterWidth(cluster: string): number {
 +  const head = EMOJI_PREFIX.exec(cluster)?.[0] ?? EMOJI_START.exec(cluster)?.[0] ?? ''
 +  let cells = head === '' ? 0 : 2
++  let marks = 0
 +  for (const ch of cluster.slice(head.length)) {
 +    const cp = ch.codePointAt(0) as number
-+    cells += isWide(cp) ? 2 : SPACING_MARK.test(ch) ? 1 : ZERO.test(ch) ? 0 : 1
++    if (SPACING_MARK.test(ch)) marks += 1
++    cells += isWide(cp) || REGIONAL.test(ch) ? 2 : SPACING_MARK.test(ch) || SHOWN_FORMAT.test(ch) ? 1 : ZERO.test(ch) ? 0 : 1
 +  }
-+  if (cells < 2 && cluster.indexOf('\uFE0F') > 0) return 2
++  // U+FE0F after the start: 2 cells for the emoji, and the host still adds each spacing mark (lane A3).
++  if (cluster.indexOf('\uFE0F') > 0) cells = Math.max(cells, 2 + marks)
 +  return cells <= 1 ? (HOST_PLUS_ONE.test(cluster) ? 2 : 1) : cells
 +}
 +
@@ -142,11 +175,34 @@ index 2441f7f..16251e4 100644
  }
  
  /** Lines ending in `\r\n`, `\r` or `\n`. */
-@@ -273,41 +385,43 @@ export function namesTicket(title: string, ticket: string): boolean {
+@@ -273,41 +418,66 @@ export function namesTicket(title: string, ticket: string): boolean {
    return title === ticket || title.startsWith(`${ticket} `)
  }
  
 -/** `text` in at most `room` characters, `…` last when cut; empty below 2. */
++/**
++ * skills-1tr4: a row part is read up to this many UTF-16 units, so the work per
++ * row stays bounded however long a title, step, ticket or path is.
++ */
++export const PART_UNITS = 1024
++
++/**
++ * skills-1tr4: `text` cleaned, its whole clusters within the first PART_UNITS
++ * units only, `…` after them when there were more.
++ */
++function part(text: string): string {
++  // A lone surrogate half reads as U+FFFD, as the host draws it (lane A4).
++  const whole = text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
++  if (whole.length <= PART_UNITS) return clean(whole)
++  // The cut falls on the last cluster boundary at or before PART_UNITS, never inside an emoji (lane A6).
++  let end = 0
++  for (const { index } of GRAPHEMES.segment(whole.slice(0, PART_UNITS + 2))) {
++    if (index > PART_UNITS) break
++    end = index
++  }
++  return clean(`${whole.slice(0, end)}…`)
++}
++
 +/** `text` in at most `room` cells, `…` last when cut; empty below 2. */
  function cut(text: string, room: number): string {
 -  return room >= text.length ? text : room >= 2 ? `${text.slice(0, room - 1)}…` : ''
@@ -167,12 +223,13 @@ index 2441f7f..16251e4 100644
 +  const fit = (line: string) => (cellWidth(line) <= columns ? line : `${headCells(line, columns - 1)}…`)
    if (row.problem !== undefined && row.step === '') {
      // round 3 R3-4: the label, as the pane draws it.
-     return fit(clean(`${labelOf(row)}shawarma: ${row.ticket !== undefined ? `${row.ticket}: ` : ''}${row.problem}`))
+-    return fit(clean(`${labelOf(row)}shawarma: ${row.ticket !== undefined ? `${row.ticket}: ` : ''}${row.problem}`))
++    return fit(`${labelOf(row)}shawarma: ${row.ticket !== undefined ? `${part(row.ticket)}: ` : ''}${part(row.problem)}`)
    }
    const isTrivial = row.step === 'trivial'
 -  const ticket = row.ticket
-+  const ticket = row.ticket === undefined ? undefined : clean(row.ticket)
-+  const title = clean(row.title)
++  const ticket = row.ticket === undefined ? undefined : part(row.ticket)
++  const title = part(row.title)
    // Q5: `stale:` wins over `earlier session:` when both apply (an old marker that is also stale says the stronger thing).
    const head = `${labelOf(row)}${ticket ?? ''}`
 -  const rest = ticket === undefined ? row.title
@@ -181,12 +238,12 @@ index 2441f7f..16251e4 100644
 +    : isTrivial ? '' : namesTicket(title, ticket) ? title.slice(ticket.length) : ` · ${title}`
    const body = [
 -    row.step,
-+    clean(row.step),
++    part(row.step),
      `since ${clockTime(row.since, now)}`,
      ...(isTrivial ? [] : [`${row.decisions} ${row.decisions === 1 ? 'decision' : 'decisions'}`]),
    ].join(' · ')
 -  const problem = row.problem !== undefined ? ` · ${row.problem}` : ''
-+  const problem = row.problem !== undefined ? ` · ${clean(row.problem)}` : ''
++  const problem = row.problem !== undefined ? ` · ${part(row.problem)}` : ''
    const ctx = row.context !== undefined ? ` · ctx ${row.context}%` : ''
 -  const avail = columns - head.length - 3 - body.length - ctx.length
 -  const title = cut(rest, avail - problem.length)
@@ -201,10 +258,10 @@ index 2441f7f..16251e4 100644
 +  const sep = ticket === undefined && shownTitle === '' ? '' : ' · '
 +  return fit(`${name}${sep}${body}${shown}${ctx}`)
  }
-diff --git a/mods/shawarma-companion/hooks/register.tsx b/mods/shawarma-companion/hooks/register.tsx
+diff --git a/hooks/register.tsx b/hooks/register.tsx
 index 42903ec..84d90c3 100644
---- a/mods/shawarma-companion/hooks/register.tsx
-+++ b/mods/shawarma-companion/hooks/register.tsx
+--- a/hooks/register.tsx
++++ b/hooks/register.tsx
 @@ -804,7 +804,8 @@ export const register: Register = (on, options) => {
          {rows.map((row, i) => {
            const key = keys[i] ?? `row:${i}`
@@ -215,3 +272,127 @@ index 42903ec..84d90c3 100644
                {rowText({ ...row, context: i === 0 ? context : undefined }, e.props.bodyColumns, now)}
              </Text>
            )
+diff --git a/tests/band.test.tsx b/tests/band.test.tsx
+index d92edae..945d54f 100644
+--- a/tests/band.test.tsx
++++ b/tests/band.test.tsx
+@@ -3428,3 +3428,119 @@ describe('skills-lhwh: the pane lists only the dated rows the band counts', () =
+     expect(await open($, on, '# skills-x decisions\n\n')).toBe('_None recorded._')
+   })
+ })
++
++describe('skills-1tr4: the row is measured in screen cells (Q1); characters that draw nothing are dropped (Q2)', () => {
++  const ROW = { ticket: 'skills-x', step: 'run W1', since: STARTED, isEarlier: false, decisions: 3 }
++  const FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'
++
++  // Hand count at 60 columns: body `run W1 · since 14:00 · 3 decisions` is 34 cells, so the title part gets
++  // 60 - 8 (ticket) - 3 - 34 = 15 cells; ` — ` is 3 and each ideograph 2, so 5 fit in 14, then `…`.
++  test('W1 a CJK title is cut to the row\'s cells', async () => {
++    expect(rowText({ ...ROW, title: 'skills-x \u2014 \u6F22\u5B57\u306E\u30BF\u30A4\u30C8\u30EB\u304C\u3068\u3066\u3082\u9577\u3044' }, 60))
++      .toBe('skills-x \u2014 \u6F22\u5B57\u306E\u30BF\u30A4\u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions')
++  })
++
++  // Same budget: 3 + 2 × 5 emoji = 13 ≤ 14; a sixth would make 15.
++  test('W2 an emoji title is cut between emoji, never through one', async () => {
++    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u{1F600}'.repeat(20)}` }, 60))
++      .toBe(`skills-x \u2014 ${'\u{1F600}'.repeat(5)}\u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions`)
++  })
++
++  test('W3 clean drops characters that draw nothing', async () => {
++    expect(clean('a\u200Bb\uFEFFc\uFFF9d\u{E0041}e\u00ADf\u2060g')).toBe('abcdefg')
++    expect(clean('a\u200Bb\nc\uFEFF', true)).toBe('ab\nc')
++  })
++
++  test('W4 clean keeps the joiners of an emoji and a variation selector after its character', async () => {
++    expect(clean(FAMILY)).toBe(FAMILY)
++    expect(clean('\u2764\uFE0F \u6F22\u{E0100}')).toBe('\u2764\uFE0F \u6F22\u{E0100}')
++    expect(clean('\uFE0Fa')).toBe('a')
++  })
++
++  test('W5 a dropped character never joins its neighbours into another flag or cluster', async () => {
++    expect(clean('\u{1F1EF}\u200B\u{1F1EF}\u{1F1F5}')).toBe('\u{1F1EF} \u{1F1EF}\u{1F1F5}')
++    expect(clean(`${FAMILY}\u200B\u0301`)).toBe(`${FAMILY} \u0301`)
++    expect(clean('\u1100\u200B\u1161')).toBe('\u1100 \u1161')
++    expect(clean('a\u200Bb')).toBe('ab')
++    expect(clean('\u0600\u200Ba')).toBe('\u0600 a')
++  })
++
++  test('W6 clean twice is clean once', async () => {
++    const kinds = ['a', ' ', '\u6F22', '\u{1F600}', FAMILY, '\u0301', '\u200B', '\u202E', '\u0007', '\u1100', '\u1161',
++      '\u{1F1EF}', '\uFE0F', '\u{E0041}', '\u200D', '\u0600', '\u0915\u094D', '\n']
++    for (const a of kinds) for (const b of kinds) for (const c of kinds) {
++      const text = `${a}${b}${c}`
++      expect([clean(clean(text)), clean(clean(text, true), true)]).toEqual([clean(text), clean(text, true)])
++    }
++  })
++
++  // Hand values: UAX #11 (W/F 2, ambiguous narrow 1), UTS #51 (RGI emoji, keycaps, flags 2), marks 0 with
++  // a base, and the host's extra cell for a lone regional indicator, ☝ and a spacing mark; U+FE0F after a
++  // narrow character makes it 2 (Bun 1.3.11 reads 2 for `—` + U+FE0F).
++  // From the contract (§3 2c), not from Bun: a lone mark is 1 (the floor; Bun and wcwidth say 0), Hangul
++  // L+V+T is the sum 4 (a terminal draws 2); both err long, the safe way. U+FE0F with a spacing mark is 2 + 1,
++  // a visible prepended mark 1, a regional indicator 2 wherever it sits (lane A3).
++  test('W7 cellWidth counts cells per cluster', async () => {
++    const widths = (model as any).cellWidth === undefined ? 'no cellWidth' : ([
++      'a', '\u6F22\u5B57', 'e\u0301', '\u0301', FAMILY, '\u{1F1EF}\u{1F1F5}', '\u{1F1EF}', '1\uFE0F\u20E3', '#\u20E3',
++      '\u261D', '\u1100\u1161\u11A8', '\u2026', '\u2014', '\u2764\uFE0F', '\u2764', '\u0915\u093E', '\u{1FAEA}', '\u2014\uFE0F', '\u0915\uFE0F\u093E', '\u0890a', '\u0600\u{1F1EF}',
++    ] as const).map(text => (model as any).cellWidth(text))
++    expect(widths).toEqual([1, 4, 1, 1, 2, 2, 2, 2, 2, 2, 4, 1, 1, 2, 1, 2, 2, 2, 3, 2, 3])
++  })
++
++  test('W8 the band row is cut at its end by the host when it is still too wide', { options: ON }, async ($, on) => {
++    world(on, new Map([[MARKER, { text: MARKER_TEXT('run W1'), mtimeMs: STARTED + 5 }], plan]))
++    await bash($, 'true')
++    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND } as any)
++    expect((await ui.find({ type: 'Text' }))?.props.wrap).toBe('truncate-end')
++  })
++
++  // 'skills-x — ' is 11 units, so the first 1024 hold 1013 zero-width spaces and no `tail`.
++  test('W9 a part is read only up to PART_UNITS units', async () => {
++    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u200B'.repeat(2000)}tail` }, 200))
++      .toBe('skills-x \u2014 \u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions')
++  })
++
++  test('W10 the work per row does not grow with the title (64 000 against 16 000 units, best of 5)', async () => {
++    const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
++    const best = (n: number) => {
++      const title = `skills-x \u2014 ${'a\u200B'.repeat(n / 2)}`
++      let ms = Infinity
++      for (let k = 0; k < 5; k++) { const t0 = now(); rowText({ ...ROW, title }, 120); ms = Math.min(ms, now() - t0) }
++      return ms
++    }
++    best(16_000)
++    // Margin: an unbounded part reads ×4 (cost probe: 135.6 against 36.9 ms); bounded, about ×1.
++    expect(best(64_000) / Math.max(best(16_000), 0.05) < 2).toBe(true)
++  })
++  // The ticket's own case (F8): no ticket, 41 columns: avail 41 - 3 - 34 = 4, so one emoji (2) and `…`.
++  test('W11 the ticket\'s 41-column row draws a whole emoji, not half of one', async () => {
++    expect(rowText({ step: 'run W1', since: STARTED, isEarlier: false, decisions: 3, title: '\u{1F600}'.repeat(20) }, 41))
++      .toBe('\u{1F600}\u2026 \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
++  })
++
++  // 'skills-x — ' is 11 units and 1009 zero-width spaces make 1020; the family spans units 1020-1027, past
++  // 1024, so the cut falls before it (lane A6).
++  test('W12 the PART_UNITS cut falls between clusters', async () => {
++    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u200B'.repeat(1009)}${FAMILY}tail` }, 60))
++      .toBe('skills-x \u2014 \u2026 \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
++  })
++
++  test('W13 a lone surrogate half in a part draws as U+FFFD', async () => {
++    expect(rowText({ ...ROW, title: 'skills-x \u2014 a\uD83Db' }, 60))
++      .toBe('skills-x \u2014 a\uFFFDb \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
++  })
++
++  test('W14 clean stays linear on text dense with dropped characters (64 000 against 16 000 units, best of 3)', async () => {
++    const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
++    const best = (n: number) => {
++      const text = '\u{1F1EF}\u200B'.repeat(n / 3)
++      let ms = Infinity
++      for (let k = 0; k < 3; k++) { const t0 = now(); clean(text, true); ms = Math.min(ms, now() - t0) }
++      return ms
++    }
++    best(16_000)
++    // Margin: linear reads about ×4 (cost probe: flags 38.7 against 12.6 ms); a quadratic pass ×16.
++    expect(best(64_000) / Math.max(best(16_000), 0.05) < 8).toBe(true)
++  })
++})
