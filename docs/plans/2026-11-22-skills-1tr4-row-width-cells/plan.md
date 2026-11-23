@@ -202,5 +202,6 @@ Mutants for 3b (each patched into the sketch, `claude plugin test` on the final 
 | W3-R2-2 | 2026-11-23 | the owner (W3-R2, A) | §4 W16 | ratio under ×4 → under ×16 | the fix review: correct code read ×4.05 once with every core busy; the unfixed code reads ×44 to ×77 |
 | W3-R2-3 | 2026-11-23 | the owner (W3-R2, A) | §4 W17 | raw Mongolian letters and invisible selectors in the source → `\u` escapes, same values | the fix review: an editor or scanner that strips invisible characters would change the test silently |
 | W3-R3 | 2026-11-23 | the owner (W3-R3, A) | header (run) | review rulings named R1, R2 → W3-R1, W3-R2; the run holds before Wave 4 until the fix of skills-ob78 is on main | §5 names its gate rules R1–R3; after the rebase on main the suite ends on an unhandled abort left by tests outside this change (skills-ob78), so §5 R1 cannot read `0 fail` |
+| W3-R4 | 2026-11-23 | the owner (W3-R4, A) | §4 W14 | comment "linear reads about ×16 and a quadratic pass ×256" → the measured readings; the test unchanged; its limit accepted | the round 2 fix review: correct code up to ×58 with every core busy against the bound 64; a full quadratic rescan ×97 idle (red), one 8 times lighter ×63 idle (green) |
 
 unruled: none
