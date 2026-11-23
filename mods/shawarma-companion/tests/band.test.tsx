@@ -4003,7 +4003,7 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
       .toBe('skills-x \u2014 a\uFFFDb \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
   })
 
-  test('W14 clean stays linear on text dense with dropped characters (64 000 against 16 000 units, best of 5)', async () => {
+  test('W14 clean stays linear on text dense with dropped characters (256 000 against 16 000 units, best of 5)', { timeoutMs: 60_000 }, async () => {
     const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
     const best = (n: number) => {
       const text = '\u{1F1EF}\u200B'.repeat(n / 3)
@@ -4012,9 +4012,9 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
       return ms
     }
     best(16_000)
-    // Margin: linear reads about ×4 (cost probe: flags 38.7 against 12.6 ms); a quadratic pass ×16. Review round 1
-    // (3b F2): under parallel load the unchanged code read up to ×10.6 per round, so the bound is 12, still below ×16.
-    expect(best(64_000) / Math.max(best(16_000), 0.05) < 12).toBe(true)
+    // Margin: at 16 times the size, linear reads about ×16 and a quadratic pass ×256. Review rounds 1 and 2: a 4×
+    // size ratio left no margin (×10.6 under parallel load, ×16.8 with every core busy against ×16 for quadratic).
+    expect(best(256_000) / Math.max(best(16_000), 0.05) < 64).toBe(true)
   })
   // Q4: the joiners shape the text around them: an Indic half form, a Persian non-join, a non-RGI emoji sequence.
   test('W15 clean keeps the joiners U+200C and U+200D', async () => {
@@ -4024,7 +4024,8 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
   })
   // Review round 1 (3b F1): the lone-surrogate repair ran over the whole part before the PART_UNITS cut, so the
   // work grew with each field. One case per field rowText reads: ticket, title, step, problem. 1 024 000 lone
-  // halves against 16 000: unbounded reads about x30 (lane: lone@16000 2.20 ms, lone@16000000 1269 ms); bounded, about x1.
+  // halves against 16 000: unbounded reads x44 to x77 (fix review); bounded, about x1. Bound 16: one round read x4.05 with
+  // every core busy (review round 2).
   test('W16 the work per row does not grow with any field, lone surrogate halves included (1 024 000 against 16 000 units, best of 3)', async () => {
     const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
     const rows: Record<string, (fill: string) => any> = {
@@ -4041,7 +4042,7 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
         return ms
       }
       best(16_000)
-      expect(`${field} ${best(1_024_000) / Math.max(best(16_000), 0.05) < 4}`).toBe(`${field} true`)
+      expect(`${field} ${best(1_024_000) / Math.max(best(16_000), 0.05) < 16}`).toBe(`${field} true`)
     }
   })
 
@@ -4049,8 +4050,8 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
   // 1 cell (Bun 1.3.11: U+1820 U+180B reads 2). Hand count at 60 columns as W1: 'skills-x — ' 11 + 5 pairs of 2
   // cells = 21 before the cut; a sixth pair would make 23.
   test('W17 a kept Mongolian free variation selector counts one cell', async () => {
-    expect(['ᠠ᠋', 'ᠠ᠌', 'ᠠ᠍', 'ᠠ᠏'].map(text => model.cellWidth(text))).toEqual([2, 2, 2, 2])
-    expect(rowText({ ...ROW, title: `skills-x — ${'ᠠ᠋'.repeat(20)}` }, 60))
-      .toBe(`skills-x — ${'ᠠ᠋'.repeat(5)}… · run W1 · since 14:00 · 3 decisions`)
+    expect(['\u1820\u180B', '\u1820\u180C', '\u1820\u180D', '\u1820\u180F'].map(text => model.cellWidth(text))).toEqual([2, 2, 2, 2])
+    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u1820\u180B'.repeat(20)}` }, 60))
+      .toBe(`skills-x \u2014 ${'\u1820\u180B'.repeat(5)}\u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions`)
   })
 })
