@@ -63,3 +63,13 @@ freeze_check.py plan.md --repo .worktrees/ob78-spike --listing <`grep -n '^- Les
 unruled: D1 the scan sees only `void` at a line's start (A1) — default keep, stated in its header
 unruled: D2 `void openOn` at `register.tsx:863` and a synchronous `$.ui.open` throw (S5) — default a new ticket, not folded
 unruled: D3 `fs.exists` at `register.tsx:551`, `:729` has no 2 s bound (S6) — default a new ticket, not folded
+
+## Run (2026-11-23): PR 19 open
+
+PR: https://github.com/strandic/skills/pull/19 (squash), branch `skills-ob78-abort-handled`, head `ac8e937`. The PR's Verification, Decisions and Findings tables hold the readings and every row.
+
+Gate on head `ac8e937`: R1 `327 pass` / `0 fail` / `Ran 327 tests across 1 file.`; R2 `ℹ tests 2 ℹ pass 2 ℹ fail 0`; R3 (12 s tail) `328 pass` / `0 fail`, no file-end line; `check_pr.py … --base origin/main` → PASS.
+
+Rulings: W3-R1 A (owner: "Go with reco"): review round 1 applied F1 (about 5 s, not 10), F2 (only the file that dropped the call fails), F3 (`fileURLToPath`, with a regression test).
+
+Defaults standing (strike any to rule it): D1 the scan sees only `void` at a line's start; D2 → skills-15ej; D3 → skills-8y3n; W3-D1 the 5 s counts from the test's end; W3-D2 the scan's missing self-test → skills-rccj. Also ticketed: skills-szrn (other tests use `URL.pathname`).
