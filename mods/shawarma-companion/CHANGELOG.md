@@ -5,6 +5,12 @@ All notable changes to the `shawarma-companion` mod. The version is the one in
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.7] - unreleased
+
+### Fixed
+- The band row above the prompt was cut by counting characters, not the cells the terminal draws. A title with Chinese, Japanese or Korean characters or emoji could make the row wider than the window, so it wrapped onto a second line, and a cut could split an emoji into a broken character. Characters that draw nothing, such as a zero-width space, were kept; where Claude Code shows hidden characters, each takes 8 cells. The mod now counts the row in screen cells and cuts it between whole characters, with `…` after the cut. It leaves out characters that draw nothing, except the joiners that shape the letters or emoji around them, those inside a standard emoji, and a variation selector after the character it changes. It reads only about the first 1,000 characters of each field, so a very long title costs bounded work. If a row still turns out too wide, Claude Code cuts its end instead of wrapping it (skills-1tr4).
+  - Limit: where the mod cannot tell how wide the terminal draws a character, it counts more cells, so a title may be cut a little early. An accent joined to a letter counts no cell even where a terminal gives it one, and a few rare sequences count one cell short; then Claude Code cuts the row's end.
+
 ## [0.3.6] - unreleased
 
 ### Fixed
