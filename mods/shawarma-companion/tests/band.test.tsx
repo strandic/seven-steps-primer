@@ -3898,3 +3898,127 @@ describe('skills-ob78: drop handles the rejection of a promise a test does not a
     await settle()
   })
 })
+
+describe('skills-1tr4: the row is measured in screen cells (Q1); characters that draw nothing are dropped (Q2)', () => {
+  const ROW = { ticket: 'skills-x', step: 'run W1', since: STARTED, isEarlier: false, decisions: 3 }
+  const FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'
+
+  // Hand count at 60 columns: body `run W1 · since 14:00 · 3 decisions` is 34 cells, so the title part gets
+  // 60 - 8 (ticket) - 3 - 34 = 15 cells; ` — ` is 3 and each ideograph 2, so 5 fit in 14, then `…`.
+  test('W1 a CJK title is cut to the row\'s cells', async () => {
+    expect(rowText({ ...ROW, title: 'skills-x \u2014 \u6F22\u5B57\u306E\u30BF\u30A4\u30C8\u30EB\u304C\u3068\u3066\u3082\u9577\u3044' }, 60))
+      .toBe('skills-x \u2014 \u6F22\u5B57\u306E\u30BF\u30A4\u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions')
+  })
+
+  // Same budget: 3 + 2 × 5 emoji = 13 ≤ 14; a sixth would make 15.
+  test('W2 an emoji title is cut between emoji, never through one', async () => {
+    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u{1F600}'.repeat(20)}` }, 60))
+      .toBe(`skills-x \u2014 ${'\u{1F600}'.repeat(5)}\u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions`)
+  })
+
+  test('W3 clean drops characters that draw nothing', async () => {
+    expect(clean('a\u200Bb\uFEFFc\uFFF9d\u{E0041}e\u00ADf\u2060g')).toBe('abcdefg')
+    expect(clean('a\u200Bb\nc\uFEFF', true)).toBe('ab\nc')
+  })
+
+  test('W4 clean keeps the joiners of an emoji and a variation selector after its character', async () => {
+    expect(clean(FAMILY)).toBe(FAMILY)
+    expect(clean('\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}')).toBe('\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}')
+    expect(clean('\u2764\uFE0F \u6F22\u{E0100}')).toBe('\u2764\uFE0F \u6F22\u{E0100}')
+    expect(clean('\uFE0Fa')).toBe('a')
+  })
+
+  test('W5 a dropped character never joins its neighbours into another flag or cluster', async () => {
+    expect(clean('\u{1F1EF}\u200B\u{1F1EF}\u{1F1F5}')).toBe('\u{1F1EF} \u{1F1EF}\u{1F1F5}')
+    expect(clean(`${FAMILY}\u200B\u0301`)).toBe(`${FAMILY} \u0301`)
+    expect(clean('\u1100\u200B\u1161')).toBe('\u1100 \u1161')
+    expect(clean('a\u200Bb')).toBe('ab')
+    expect(clean('\u0600\u200Ba')).toBe('\u0600 a')
+    expect(clean('\u0600\u{E0041}a')).toBe('\u0600 a')
+  })
+
+  test('W6 clean twice is clean once', async () => {
+    const kinds = ['a', ' ', '\u6F22', '\u{1F600}', FAMILY, '\u0301', '\u200B', '\u202E', '\u0007', '\u1100', '\u1161',
+      '\u{1F1EF}', '\uFE0F', '\u{E0041}', '\u200D', '\u0600', '\u0915\u094D', '\n']
+    for (const a of kinds) for (const b of kinds) for (const c of kinds) {
+      const text = `${a}${b}${c}`
+      expect([clean(clean(text)), clean(clean(text, true), true)]).toEqual([clean(text), clean(text, true)])
+    }
+  })
+
+  // Hand values: UAX #11 (W/F 2, ambiguous narrow 1), UTS #51 (RGI emoji, keycaps, flags 2), marks 0 with
+  // a base, and the host's extra cell for a lone regional indicator, ☝ and a spacing mark; U+FE0F after a
+  // narrow character makes it 2 (Bun 1.3.11 reads 2 for `—` + U+FE0F).
+  // From the contract (§3 2c), not from Bun: a lone mark is 1 (the floor; Bun and wcwidth say 0), Hangul
+  // L+V+T is the sum 4 (a terminal draws 2); both err long, the safe way. U+FE0F with a spacing mark is 2 + 1,
+  // a visible prepended mark 1, a regional indicator 2 wherever it sits (lane A3).
+  test('W7 cellWidth counts cells per cluster', async () => {
+    const widths = (model as any).cellWidth === undefined ? 'no cellWidth' : ([
+      'a', '\u6F22\u5B57', 'e\u0301', '\u0301', FAMILY, '\u{1F1EF}\u{1F1F5}', '\u{1F1EF}', '1\uFE0F\u20E3', '#\u20E3',
+      '\u261D', '\u1100\u1161\u11A8', '\u2026', '\u2014', '\u2764\uFE0F', '\u2764', '\u0915\u093E', '\u{1FAEA}', '\u2014\uFE0F', '\u0915\uFE0F\u093E', '\u0890a', '\u0600\u{1F1EF}',
+    ] as const).map(text => (model as any).cellWidth(text))
+    expect(widths).toEqual([1, 4, 1, 1, 2, 2, 2, 2, 2, 2, 4, 1, 1, 2, 1, 2, 2, 2, 3, 2, 3])
+  })
+
+  test('W8 the band row is cut at its end by the host when it is still too wide', { options: ON }, async ($, on) => {
+    world(on, new Map([[MARKER, { text: MARKER_TEXT('run W1'), mtimeMs: STARTED + 5 }], plan]))
+    await bash($, 'true')
+    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND } as any)
+    expect((await ui.find({ type: 'Text' }))?.props.wrap).toBe('truncate-end')
+  })
+
+  // 'skills-x — ' is 11 units, so the first 1024 hold 1013 zero-width spaces and no `tail`.
+  test('W9 a part is read only up to PART_UNITS units', async () => {
+    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u200B'.repeat(2000)}tail` }, 200))
+      .toBe('skills-x \u2014 \u2026 \u00B7 run W1 \u00B7 since 14:00 \u00B7 3 decisions')
+  })
+
+  test('W10 the work per row does not grow with the title (64 000 against 16 000 units, best of 5)', async () => {
+    const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
+    const best = (n: number) => {
+      const title = `skills-x \u2014 ${'a\u200B'.repeat(n / 2)}`
+      let ms = Infinity
+      for (let k = 0; k < 5; k++) { const t0 = now(); rowText({ ...ROW, title }, 120); ms = Math.min(ms, now() - t0) }
+      return ms
+    }
+    best(16_000)
+    // Margin: an unbounded part reads ×4 (cost probe: 135.6 against 36.9 ms); bounded, about ×1.
+    expect(best(64_000) / Math.max(best(16_000), 0.05) < 2).toBe(true)
+  })
+  // The ticket's own case (F8): no ticket, 41 columns: avail 41 - 3 - 34 = 4, so one emoji (2) and `…`.
+  test('W11 the ticket\'s 41-column row draws a whole emoji, not half of one', async () => {
+    expect(rowText({ step: 'run W1', since: STARTED, isEarlier: false, decisions: 3, title: '\u{1F600}'.repeat(20) }, 41))
+      .toBe('\u{1F600}\u2026 \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
+  })
+
+  // 'skills-x — ' is 11 units and 1009 zero-width spaces make 1020; the family spans units 1020-1027, past
+  // 1024, so the cut falls before it (lane A6).
+  test('W12 the PART_UNITS cut falls between clusters', async () => {
+    expect(rowText({ ...ROW, title: `skills-x \u2014 ${'\u200B'.repeat(1009)}${FAMILY}tail` }, 60))
+      .toBe('skills-x \u2014 \u2026 \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
+  })
+
+  test('W13 a lone surrogate half in a part draws as U+FFFD', async () => {
+    expect(rowText({ ...ROW, title: 'skills-x \u2014 a\uD83Db' }, 60))
+      .toBe('skills-x \u2014 a\uFFFDb \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
+  })
+
+  test('W14 clean stays linear on text dense with dropped characters (64 000 against 16 000 units, best of 3)', async () => {
+    const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
+    const best = (n: number) => {
+      const text = '\u{1F1EF}\u200B'.repeat(n / 3)
+      let ms = Infinity
+      for (let k = 0; k < 3; k++) { const t0 = now(); clean(text, true); ms = Math.min(ms, now() - t0) }
+      return ms
+    }
+    best(16_000)
+    // Margin: linear reads about ×4 (cost probe: flags 38.7 against 12.6 ms); a quadratic pass ×16.
+    expect(best(64_000) / Math.max(best(16_000), 0.05) < 8).toBe(true)
+  })
+  // Q4: the joiners shape the text around them: an Indic half form, a Persian non-join, a non-RGI emoji sequence.
+  test('W15 clean keeps the joiners U+200C and U+200D', async () => {
+    for (const text of ['\u0915\u094D\u200D\u0937', '\u06CC\u200C\u062E', '\u2764\u200D\u{1F525}', 'a\u200D', '\u200Ca']) {
+      expect(clean(text)).toBe(text)
+    }
+  })
+})
