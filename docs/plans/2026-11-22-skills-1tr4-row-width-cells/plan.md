@@ -203,5 +203,10 @@ Mutants for 3b (each patched into the sketch, `claude plugin test` on the final 
 | W3-R2-3 | 2026-11-23 | the owner (W3-R2, A) | §4 W17 | raw Mongolian letters and invisible selectors in the source → `\u` escapes, same values | the fix review: an editor or scanner that strips invisible characters would change the test silently |
 | W3-R3 | 2026-11-23 | the owner (W3-R3, A) | header (run) | review rulings named R1, R2 → W3-R1, W3-R2; the run holds before Wave 4 until the fix of skills-ob78 is on main | §5 names its gate rules R1–R3; after the rebase on main the suite ends on an unhandled abort left by tests outside this change (skills-ob78), so §5 R1 cannot read `0 fail` |
 | W3-R4 | 2026-11-23 | the owner (W3-R4, A) | §4 W14 | comment "linear reads about ×16 and a quadratic pass ×256" → the measured readings; the test unchanged; its limit accepted | the round 2 fix review: correct code up to ×58 with every core busy against the bound 64; a full quadratic rescan ×97 idle (red), one 8 times lighter ×63 idle (green) |
+| W3-D1 | 2026-11-23 | default | §8 | — → ticket skills-e41h: the glue space after a prepended mark joins a following mark into one cluster | the adversarial review lane: 216 of 73.4M `clean` calls; no visible character changes and width is unaffected |
+| W3-D2 | 2026-11-23 | default | §8 | — → ticket skills-nf10: four cluster shapes count one cell short of the stand-in, and U+20E3 after a letter counts 0 (Bun 1) | the adversarial review lane (496 of 550,000 hostile rows) and the round 1 fix review (a keycap title at 60 columns draws 71 cells by the stand-in); the host's truncate-end cuts such a row's end |
+| W3-D3 | 2026-11-23 | default | §3 register.tsx | — → the comment line beside `wrap="truncate-end"` kept | the code review lane noted it against "no other line"; it has no behaviour |
+| W3-D4 | 2026-11-23 | default | §3 2d | — → `rowText(row, NaN)` left as is | the host gives an integer width, so NaN cannot occur |
+| W3-D5 | 2026-11-23 | default | §2 2e | — → a Hangul filler dropped inside one source cluster left as is | no visible character is added or lost |
 
-unruled: none
+unruled: W3-D1, W3-D2, W3-D3, W3-D4, W3-D5
