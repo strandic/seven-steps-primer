@@ -1,13 +1,13 @@
 ---
 # skills-ob78
 title: 'shawarma-companion: an abort left pending after the oz54 V-tests fails any long test file run'
-status: in-progress
+status: completed
 type: bug
 priority: normal
 tags:
     - shawarma
 created_at: 2026-11-23T08:56:42Z
-updated_at: 2026-11-23T15:44:31Z
+updated_at: 2026-11-23T16:41:27Z
 blocking:
     - skills-1tr4
 ---
@@ -73,3 +73,7 @@ Gate on head `ac8e937`: R1 `327 pass` / `0 fail` / `Ran 327 tests across 1 file.
 Rulings: W3-R1 A (owner: "Go with reco"): review round 1 applied F1 (about 5 s, not 10), F2 (only the file that dropped the call fails), F3 (`fileURLToPath`, with a regression test).
 
 Defaults standing (strike any to rule it): D1 the scan sees only `void` at a line's start; D2 → skills-15ej; D3 → skills-8y3n; W3-D1 the 5 s counts from the test's end; W3-D2 the scan's missing self-test → skills-rccj. Also ticketed: skills-szrn (other tests use `URL.pathname`).
+
+## Closed (2026-11-23)
+
+PR 19 merged into origin/main at `7ceeb89`.
