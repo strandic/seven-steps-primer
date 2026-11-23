@@ -288,6 +288,8 @@ const EMOJI_START = /^(?:[0-9#*]\uFE0F|[0-9#*]?\u20E3|\p{Regional_Indicator})/u
 const HOST_PLUS_ONE = /[\u17A4\u17D8\u261D\u26F9\u270C\u270D\u2E3A\u2E3B\u3248-\u324F\u{1F3CB}\u{1F3CC}\u{1F574}\u{1F575}\u{1F590}\u{1F93B}\u{1F946}]/u
 /** The prepended concatenation marks, format characters drawn as a visible sign: 1 cell (lane A3). */
 const SHOWN_FORMAT = /^[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]$/u
+// Review round 1: the Mongolian free variation selectors `clean` keeps after their letter; the host counts each 1 cell.
+const MONGOLIAN_SELECTOR = /^[\u180B-\u180D\u180F]$/u
 const REGIONAL = /^\p{Regional_Indicator}$/u
 const ZERO = /^[\p{Mn}\p{Me}\p{Cf}\p{Default_Ignorable_Code_Point}]$/u
 const SPACING_MARK = /^\p{Mc}$/u
@@ -310,8 +312,8 @@ function isWide(cp: number): boolean {
  * skills-1tr4: the cells one grapheme cluster takes, never fewer than the host
  * counts where the research could see its rule. An RGI emoji, a keycap or a
  * regional indicator the cluster starts with is 2; each other code point is 2
- * when wide or a regional indicator, 1 for a spacing mark or a visible format
- * character (SHOWN_FORMAT), 0 for another non-spacing mark, format or ignorable
+ * when wide or a regional indicator, 1 for a spacing mark, a visible format
+ * character (SHOWN_FORMAT) or a kept Mongolian selector, 0 for another non-spacing mark, format or ignorable
  * character, 1 for any other. A cluster is at least 1 cell, at least 2 plus its
  * spacing marks with U+FE0F after its start, and 2 for a host-plus-one character
  * the sum puts at 1.
@@ -323,7 +325,7 @@ function clusterWidth(cluster: string): number {
   for (const ch of cluster.slice(head.length)) {
     const cp = ch.codePointAt(0) as number
     if (SPACING_MARK.test(ch)) marks += 1
-    cells += isWide(cp) || REGIONAL.test(ch) ? 2 : SPACING_MARK.test(ch) || SHOWN_FORMAT.test(ch) ? 1 : ZERO.test(ch) ? 0 : 1
+    cells += isWide(cp) || REGIONAL.test(ch) ? 2 : SPACING_MARK.test(ch) || SHOWN_FORMAT.test(ch) || MONGOLIAN_SELECTOR.test(ch) ? 1 : ZERO.test(ch) ? 0 : 1
   }
   // U+FE0F after the start: 2 cells for the emoji, and the host still adds each spacing mark (lane A3).
   if (cluster.indexOf('\uFE0F') > 0) cells = Math.max(cells, 2 + marks)
@@ -432,9 +434,11 @@ export const PART_UNITS = 1024
  * units only, `…` after them when there were more.
  */
 function part(text: string): string {
-  // A lone surrogate half reads as U+FFFD, as the host draws it (lane A4).
-  const whole = text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
-  if (whole.length <= PART_UNITS) return clean(whole)
+  // A lone surrogate half reads as U+FFFD, as the host draws it (lane A4). Only the first PART_UNITS + 2
+  // units are read, so the work stays bounded (review round 1); the two extra units let the pair at the
+  // cut and the cluster check below see past PART_UNITS.
+  const whole = text.slice(0, PART_UNITS + 2).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
+  if (text.length <= PART_UNITS) return clean(whole)
   // The cut falls on the last cluster boundary at or before PART_UNITS, never inside an emoji (lane A6).
   let end = 0
   for (const { index } of GRAPHEMES.segment(whole.slice(0, PART_UNITS + 2))) {
