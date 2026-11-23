@@ -1,12 +1,13 @@
 ---
 # skills-ob78
 title: 'shawarma-companion: an abort left pending after the oz54 V-tests fails any long test file run'
-status: todo
+status: in-progress
 type: bug
+priority: normal
 tags:
     - shawarma
 created_at: 2026-11-23T08:56:42Z
-updated_at: 2026-11-23T08:56:42Z
+updated_at: 2026-11-23T15:44:31Z
 blocking:
     - skills-1tr4
 ---
