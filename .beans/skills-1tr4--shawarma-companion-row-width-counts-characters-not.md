@@ -1,7 +1,7 @@
 ---
 # skills-1tr4
 title: 'shawarma-companion: row width counts characters, not screen cells'
-status: todo
+status: in-progress
 type: bug
 tags:
     - shawarma
