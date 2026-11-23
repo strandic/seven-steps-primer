@@ -193,5 +193,10 @@ Mutants for 3b (each patched into the sketch, `claude plugin test` on the final 
 
 | id | date | whose ruling (`<the human>` · `default`) | section | was → now | why (reads without the conversation: no id this brief does not define) |
 |---|---|---|---|---|---|
+| R1-1 | 2026-11-23 | the owner (R1, A) | §2 2a | U+180B–180D and U+180F, kept after their letter, count 0 cells → they count 1 cell (`MONGOLIAN_SELECTOR` beside `SHOWN_FORMAT`); new red test W17 | the review's adversarial lane: a Mongolian title of 20 letter + selector pairs at 60 columns drew 71 cells by the Bun 1.3.11 stand-in (the base: 60); Bun counts each selector 1 |
+| R1-2 | 2026-11-23 | the owner (R1, A) | §2 2c | the lone-surrogate repair runs over the whole part, then the PART_UNITS cut → it runs over the first PART_UNITS + 2 units only; the cut and its output are unchanged; new red test W16, one case per field (ticket, title, step, problem) | the review's code lane: lone halves cost 2.20 ms at 16,000 units and 1,269 ms at 16,000,000, so the row's work was not bounded |
+| R1-3 | 2026-11-23 | the owner (R1, A) | §4 W14 | best of 3, 64,000 / 16,000 ratio under 8 → best of 5, under 12 | under parallel load the unchanged code read up to ×10.6 and W14 went red in two unrelated runs; a quadratic pass reads ×16 |
+| R1-4 | 2026-11-23 | the owner (R1, A) | §2 2h | README "counts more cells, not fewer" → "mostly", naming the two kinds counted short (a joined accent, ruling Q3; a few rare sequences); "except inside an emoji" → "except inside a standard emoji (one of the sequences Unicode lists)" | the review's code lane: by Q3 a joined accent counts 0 where Bun 1.3.11 counts 1; a non-standard tag flag loses its tags |
+| R1-5 | 2026-11-23 | the owner (R1, A) | §4 W7 comment | "From the contract (§3 2c)" → "From the design (§2 2a)" | §3 has no 2c; the floors are in §2 2a |
 
 unruled: none
