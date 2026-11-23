@@ -4012,8 +4012,9 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
       return ms
     }
     best(16_000)
-    // Margin: at 16 times the size, linear reads about ×16 and a quadratic pass ×256. Review rounds 1 and 2: a 4×
-    // size ratio left no margin (×10.6 under parallel load, ×16.8 with every core busy against ×16 for quadratic).
+    // Readings (review round 3): correct code ×11 to ×16 idle, up to ×58 with every core busy; a full quadratic
+    // rescan ×97 idle, ×204 busy (red); a rescan 8 times lighter ×63 idle (green), ×180 busy. So W14 catches a full
+    // quadratic rescan, not a light one, and a fully busy machine comes near the bound (ruling W3-R4).
     expect(best(256_000) / Math.max(best(16_000), 0.05) < 64).toBe(true)
   })
   // Q4: the joiners shape the text around them: an Indic half form, a Persian non-join, a non-RGI emoji sequence.
