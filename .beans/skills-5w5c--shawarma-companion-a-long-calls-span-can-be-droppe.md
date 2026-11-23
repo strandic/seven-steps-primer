@@ -1,7 +1,7 @@
 ---
 # skills-5w5c
 title: 'shawarma-companion: a long call''s span can be dropped before a check lists its marker, hiding the session''s own run'
-status: in-progress
+status: completed
 type: bug
 priority: normal
 tags:
@@ -44,3 +44,5 @@ Go given (`run skills-5w5c`); D1, D2, D3 ruled A (the recommendations). unruled:
 ## PR (2026-11-23)
 
 PR 18 (https://github.com/strandic/skills/pull/18), mod 0.3.5, rebased onto 4897414 (PR 17). Gate: §5 R1 326 pass / 0 fail (ran ≥ 308) PASS; validate passed; tsc 0; check_pr PASS; leakscan clean. Decisions and Findings tables are in the PR body. DEFAULT rows: D1, D2, D3 (stood at the go), G1, G2, G3 (older behaviour, no change), H1 (no change to "a call that never ends keeps claiming"), W4-V (version 0.3.5). Follow-up: skills-blde.
+
+Merged 2026-11-23 as 324197d (PR 18).
