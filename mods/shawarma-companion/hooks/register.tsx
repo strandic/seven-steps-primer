@@ -854,7 +854,8 @@ export const register: Register = (on, options) => {
         {rows.map((row, i) => {
           const key = keys[i] ?? `row:${i}`
           const text = (
-            <Text key={key} dimColor={row.isEarlier || row.isStale}>
+            // skills-1tr4 Q1: a row the mod measured short is cut at its end by the host, never wrapped.
+            <Text key={key} dimColor={row.isEarlier || row.isStale} wrap="truncate-end">
               {rowText({ ...row, context: i === 0 ? context : undefined }, e.props.bodyColumns, now)}
             </Text>
           )
