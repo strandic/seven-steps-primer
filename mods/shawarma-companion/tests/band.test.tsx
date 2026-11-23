@@ -3949,7 +3949,7 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
   // Hand values: UAX #11 (W/F 2, ambiguous narrow 1), UTS #51 (RGI emoji, keycaps, flags 2), marks 0 with
   // a base, and the host's extra cell for a lone regional indicator, ☝ and a spacing mark; U+FE0F after a
   // narrow character makes it 2 (Bun 1.3.11 reads 2 for `—` + U+FE0F).
-  // From the contract (§3 2c), not from Bun: a lone mark is 1 (the floor; Bun and wcwidth say 0), Hangul
+  // From the design (§2 2a), not from Bun: a lone mark is 1 (the floor; Bun and wcwidth say 0), Hangul
   // L+V+T is the sum 4 (a terminal draws 2); both err long, the safe way. U+FE0F with a spacing mark is 2 + 1,
   // a visible prepended mark 1, a regional indicator 2 wherever it sits (lane A3).
   test('W7 cellWidth counts cells per cluster', async () => {
@@ -4003,22 +4003,54 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
       .toBe('skills-x \u2014 a\uFFFDb \u00b7 run W1 \u00b7 since 14:00 \u00b7 3 decisions')
   })
 
-  test('W14 clean stays linear on text dense with dropped characters (64 000 against 16 000 units, best of 3)', async () => {
+  test('W14 clean stays linear on text dense with dropped characters (64 000 against 16 000 units, best of 5)', async () => {
     const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
     const best = (n: number) => {
       const text = '\u{1F1EF}\u200B'.repeat(n / 3)
       let ms = Infinity
-      for (let k = 0; k < 3; k++) { const t0 = now(); clean(text, true); ms = Math.min(ms, now() - t0) }
+      for (let k = 0; k < 5; k++) { const t0 = now(); clean(text, true); ms = Math.min(ms, now() - t0) }
       return ms
     }
     best(16_000)
-    // Margin: linear reads about ×4 (cost probe: flags 38.7 against 12.6 ms); a quadratic pass ×16.
-    expect(best(64_000) / Math.max(best(16_000), 0.05) < 8).toBe(true)
+    // Margin: linear reads about ×4 (cost probe: flags 38.7 against 12.6 ms); a quadratic pass ×16. Review round 1
+    // (3b F2): under parallel load the unchanged code read up to ×10.6 per round, so the bound is 12, still below ×16.
+    expect(best(64_000) / Math.max(best(16_000), 0.05) < 12).toBe(true)
   })
   // Q4: the joiners shape the text around them: an Indic half form, a Persian non-join, a non-RGI emoji sequence.
   test('W15 clean keeps the joiners U+200C and U+200D', async () => {
     for (const text of ['\u0915\u094D\u200D\u0937', '\u06CC\u200C\u062E', '\u2764\u200D\u{1F525}', 'a\u200D', '\u200Ca']) {
       expect(clean(text)).toBe(text)
     }
+  })
+  // Review round 1 (3b F1): the lone-surrogate repair ran over the whole part before the PART_UNITS cut, so the
+  // work grew with each field. One case per field rowText reads: ticket, title, step, problem. 1 024 000 lone
+  // halves against 16 000: unbounded reads about x30 (lane: lone@16000 2.20 ms, lone@16000000 1269 ms); bounded, about x1.
+  test('W16 the work per row does not grow with any field, lone surrogate halves included (1 024 000 against 16 000 units, best of 3)', async () => {
+    const now = () => (globalThis as any).performance?.now?.() ?? Date.now()
+    const rows: Record<string, (fill: string) => any> = {
+      ticket: fill => ({ ...ROW, ticket: fill, title: 'x' }),
+      title: fill => ({ ...ROW, title: fill }),
+      step: fill => ({ ...ROW, title: 'x', step: fill }),
+      problem: fill => ({ ...ROW, title: 'x', problem: fill }),
+    }
+    for (const [field, row] of Object.entries(rows)) {
+      const best = (n: number) => {
+        const input = row('\uD83D'.repeat(n))
+        let ms = Infinity
+        for (let k = 0; k < 3; k++) { const t0 = now(); rowText(input, 120); ms = Math.min(ms, now() - t0) }
+        return ms
+      }
+      best(16_000)
+      expect(`${field} ${best(1_024_000) / Math.max(best(16_000), 0.05) < 4}`).toBe(`${field} true`)
+    }
+  })
+
+  // Review round 1 (3a F2): a Mongolian free variation selector is kept after its letter, and the host counts it
+  // 1 cell (Bun 1.3.11: U+1820 U+180B reads 2). Hand count at 60 columns as W1: 'skills-x — ' 11 + 5 pairs of 2
+  // cells = 21 before the cut; a sixth pair would make 23.
+  test('W17 a kept Mongolian free variation selector counts one cell', async () => {
+    expect(['ᠠ᠋', 'ᠠ᠌', 'ᠠ᠍', 'ᠠ᠏'].map(text => model.cellWidth(text))).toEqual([2, 2, 2, 2])
+    expect(rowText({ ...ROW, title: `skills-x — ${'ᠠ᠋'.repeat(20)}` }, 60))
+      .toBe(`skills-x — ${'ᠠ᠋'.repeat(5)}… · run W1 · since 14:00 · 3 decisions`)
   })
 })
