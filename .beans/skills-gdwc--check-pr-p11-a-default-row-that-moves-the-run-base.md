@@ -101,3 +101,7 @@ unruled: D3 a bare hex value a rule quotes (S1) — default a new ticket, named 
 > **What this is about:** a range like R1–R3 in the row counts as naming R2, so the row still fails (the safe way).
 
 unruled: D4 a rule-id range names each rule in it (S5) — default accept
+
+## Run (2026-12-01)
+
+Branch `fix/gdwc-p11-run-base`, cut from origin/main 7ceeb89 (no base move, no W0 row). Tests first (f23dba2, red on the new test only), fix as the sketch (a9907b9). Review round 1: W3-R1 (version in plugin.json and marketplace.json, 0.11.1), W3-R2 (a section cell naming the rule counts, red-first test f1f4387, fix 163acab), W3-R3 ("lowercase" in docstring and changelog), W3-D1 and W3-D2 (brief prose, ruled A); fix-review: W3-R4 (R1's wrong-fix reading and mutant m7). Defaults D1–D4 stood. New tickets: skills-o7im (a bare hex value a rule quotes, D3), skills-zugg (marketplace companion version, red on main before this change). Gate readings and the PR's Verification are in the PR body.
