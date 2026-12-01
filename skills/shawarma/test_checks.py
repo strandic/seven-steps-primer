@@ -1751,6 +1751,8 @@ class RulesRound11(unittest.TestCase):
         for case, cell in bad.items():
             with self.subTest(bad=case):
                 self.assertTrue(p11("1a2b3c4", row.format(cell)))
+        with self.subTest(bad="the section cell names the rule"):
+            self.assertTrue(p11("1a2b3c4", move.replace("| base |", "| §5 R2 |")))
         for case, span in {"a number, not a commit id": "1048576", "no digit": "deadbeef",
                            "uppercase": "1A2B3C4", "six characters": "1a2b3c",
                            "41 characters": "1a2b3c4d5e" * 4 + "f"}.items():
