@@ -70,14 +70,17 @@ no version named the record is read as current.
   P11 a §9 row whose "whose ruling" cell reads `default` may not change a §5 rule: its was → now
      cell fails when it quotes a backticked span of a §5 rule (its command, an expected value),
      or names a §5 rule id with one of the words command, expected, threshold, dataset, slice,
-     settle. A row naming the rule for its reading or who runs it passes; the section cell is
-     not read. With --repo: each file a §5 rule's backticked command names (a path, or the
-     module after `-m` as `<module>.py`) that exists at the freeze commit (the commit the body's
-     first line names), that §3's table does not name (the contract's own change), and that
-     differs at --head needs a §9 RULING row naming that rule id; a test file whose diff only
-     adds lines raises ran above the suite rule's N, not a change. A folder stands for each file
-     under it; a file found that way is the contract's own change only when §3 names its path
-     (a later name in a §3 cell is also read under the first name's folder).
+     settle. A span that is only a commit id (7 to 40 hex characters, at least one digit and one
+     letter a-f) counts only when the cell also names that rule's id: a row recording that the
+     run base moved may quote the commit a rule reads its data from. A row naming the rule for
+     its reading or who runs it passes; the section cell is not read. With --repo: each file a
+     §5 rule's backticked command names (a path, or the module after `-m` as `<module>.py`) that
+     exists at the freeze commit (the commit the body's first line names), that §3's table does
+     not name (the contract's own change), and that differs at --head needs a §9 RULING row
+     naming that rule id; a test file whose diff only adds lines raises ran above the suite
+     rule's N, not a change. A folder stands for each file under it; a file found that way is
+     the contract's own change only when §3 names its path (a later name in a §3 cell is also
+     read under the first name's folder).
   P12 each §5 rule id is named in the reading cell of a Verification table row; a row whose
      result cell is not exactly `PASS`, nor the rule's own PASS token (the backticked value after
      its "PASS", "dry run" or "dry-run reading"), nor a reading that meets every comparison the
@@ -676,6 +679,7 @@ def known_limit_fails(blines, tid):
 # ---- the v0.11 readings ----------------------------------------------------------------------
 
 FIELD_WORDS = re.compile(r"\b(?:command|expected|threshold|dataset|slice|settle)\b", re.I)
+COMMIT_ID = re.compile(r"(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}")
 HEAD_SHA = re.compile(r"(?<![\w-])head\b\W{1,4}((?=[0-9a-f]*\d)[0-9a-f]{7,40})(?![\w-])", re.I)
 FIRST_SHA = re.compile(r"(?<![\w-])((?=[0-9a-f]*\d)[0-9a-f]{7,40})(?![\w-])")
 FILE_LINE = re.compile(r"^\s*(?:\((?:plan|review)\)\s*)?`?(?P<file>[\w./-]+):(?P<line>\d+|-)`?"
@@ -780,7 +784,10 @@ def default_gate_fails(rec):
         if kind != "DEFAULT" or len(c) < 5:
             continue
         cell = c[4]
-        hit = {i for i, sp in rule_spans.items() if spans(cell) & sp}
+        # A commit id shared with a rule is the rule's data commit there and, here, often the old
+        # run base: it counts only when the cell names the rule.
+        hit = {i for i, sp in rule_spans.items()
+               if any(not COMMIT_ID.fullmatch(x) or names_id([cell], i) for x in spans(cell) & sp)}
         if FIELD_WORDS.search(cell):
             hit |= {i for i in rec.s5_ids if names_id([cell], i)}
         if hit:
