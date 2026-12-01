@@ -1732,6 +1732,38 @@ class RulesRound11(unittest.TestCase):
             with self.subTest(good=case):
                 self.assertEqual(ids(run_cp(GOOD_BODY, GOOD_BRIEF.replace(D1_S9, row)), "P11"), [])
 
+    def test_p11_a_default_row_that_moves_the_run_base(self):
+        r2 = ("- **R2 the stock adds no salt.** `python3 tools/gate_salt.py` reads `salt=`. The "
+              "base file is made by the same pipeline on `{sha}`. Dataset: the base file. Settle: "
+              "once. Dry run with the fix in: `salt=0`. FAIL reading (base): `salt=2`. Cannot "
+              "run: `salt=` absent, read FAIL.\n")
+
+        def p11(sha, row):
+            plan = GOOD_BRIEF.replace("- **R1 the lid holds.**", r2.format(sha=sha) +
+                                      "- **R1 the lid holds.**").replace(D1_S9, row)
+            self.assertNotIn(D1_S9, plan)
+            return ids(run_cp(GOOD_BODY, plan), "P11")
+        move = "| W0 | 2026-10-18 | default | base | `1a2b3c4` → `5d6e7f8` | the base moved |"
+        self.assertEqual(p11("1a2b3c4", move), [])
+        row = "| D1 | 2026-10-18 | default | §5 | {} |"
+        bad = {"dataset": "R2 dataset: base file on `1a2b3c4` → on `5d6e7f8`",
+               "names the rule": "R2 base `1a2b3c4` → `5d6e7f8`"}
+        for case, cell in bad.items():
+            with self.subTest(bad=case):
+                self.assertTrue(p11("1a2b3c4", row.format(cell)))
+        for case, span in {"a number, not a commit id": "1048576", "no digit": "deadbeef",
+                           "uppercase": "1A2B3C4", "six characters": "1a2b3c",
+                           "41 characters": "1a2b3c4d5e" * 4 + "f"}.items():
+            with self.subTest(bad=case):
+                self.assertTrue(p11(span, row.format(f"`{span}` → `9f8e7d6`")))
+        with self.subTest(bad="a command that holds a commit id"):
+            on = GOOD_BRIEF.replace("`python3 tools/gate_lid.py`",
+                                    "`python3 tools/gate_lid.py --on 1a2b3c4`")
+            cell = ("`python3 tools/gate_lid.py --on 1a2b3c4` → "
+                    "`python3 tools/gate_lid.py --on 5d6e7f8`")
+            self.assertNotEqual(on, GOOD_BRIEF)
+            self.assertTrue(ids(run_cp(GOOD_BODY, on.replace(D1_S9, row.format(cell))), "P11"))
+
     def gate_repo(self, d, change):
         repo = new_repo(Path(d) / "repo")
         commit(repo, "plan(soup-1): the brief", "2026-10-18T09:00:00",
