@@ -1,7 +1,7 @@
 ---
 # skills-gdwc
 title: 'check_pr P11: a default row that moves the run base fails when a §5 rule names the old base commit'
-status: todo
+status: in-progress
 type: bug
 tags:
     - shawarma
