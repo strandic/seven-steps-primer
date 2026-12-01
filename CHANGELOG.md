@@ -9,6 +9,13 @@ bigbrain vault under `docs/retros/`.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-01
+
+Script fix between retros: a failing test first and a patch version, per the owner's 2026-11-11 ruling. No skill text changed.
+
+### Fixed
+- `check_pr.py` P11 no longer fails a `default` §9 row that records a move of the run base when a §5 rule names the old base commit. A span that is only a commit id (7 to 40 lowercase hex characters, with a digit and a letter a–f) now counts only when the row's section or was → now cell names the rule. A rule's checksum quoted the same way is not caught (ticket skills-o7im).
+
 ## [0.11.0] - 2026-11-20
 
 ### Added
