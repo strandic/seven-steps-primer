@@ -3,6 +3,7 @@ import type { On } from 'claude-code'
 import * as model from '../hooks/model'
 
 import { clean, clockTime, isInside, isStaleAt, order, ownTree, parentOf, parseDecisions, parseGitdir, parseMarker, parseWorktrees, redSet, resolvePath, rowText } from '../hooks/model'
+import { openOn } from '../hooks/register'
 
 const ROOT = '/repo'
 const TICKET = 'skills-x'
@@ -498,6 +499,13 @@ describe('pane', () => {
     const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND } as any)
     expect(await ui.find({ type: 'Button' })).toBe(undefined)
     expect(log.filter(line => !/^(exists|stat|read|list|run) /.test(line))).toEqual([])
+  })
+
+  test('openOn: a $.ui.open that throws before it returns answers isOpen false, never rejects (skills-15ej)', { options: { pane: true } }, async ($) => {
+    const thrower: any = { ...$, ui: { ...($ as any).ui, open: () => { throw new Error('sync throw') } } }
+    let got: unknown
+    try { got = await openOn(thrower, null) } catch (err) { got = { rejected: String(err) } }
+    expect(got).toEqual({ isOpen: false, err: expect.anything() })
   })
 })
 
