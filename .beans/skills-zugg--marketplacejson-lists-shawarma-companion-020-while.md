@@ -1,13 +1,13 @@
 ---
 # skills-zugg
 title: marketplace.json lists shawarma-companion 0.2.0 while the mod is 0.3.6; marketplace test red on main
-status: todo
+status: in-progress
 type: bug
 priority: normal
 tags:
     - shawarma-companion
 created_at: 2026-12-01T19:30:25Z
-updated_at: 2026-12-01T19:30:25Z
+updated_at: 2026-12-03T07:43:00Z
 ---
 
 Found during the skills-gdwc run (Wave 2), on origin/main 7ceeb89.
