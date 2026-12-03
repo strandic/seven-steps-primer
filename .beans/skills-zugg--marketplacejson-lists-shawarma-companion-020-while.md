@@ -1,13 +1,13 @@
 ---
 # skills-zugg
 title: marketplace.json lists shawarma-companion 0.2.0 while the mod is 0.3.6; marketplace test red on main
-status: in-progress
+status: completed
 type: bug
 priority: normal
 tags:
     - shawarma-companion
 created_at: 2026-12-01T19:30:25Z
-updated_at: 2026-12-03T07:43:00Z
+updated_at: 2026-12-03T07:51:25Z
 ---
 
 Found during the skills-gdwc run (Wave 2), on origin/main 7ceeb89.
@@ -55,3 +55,7 @@ Trivial go; D1 and D2 stood as DEFAULTs (D2 not triggered: `origin/main` `432c25
 - `claude-personal plugin validate .` at head: `✔ Validation passed`, no `plugins[1]` warning.
 - `check_pr.py <this ticket> <body> --repo .worktrees/zugg --base origin/main` (strandic 0.11.1): `PASS`.
 - DEFAULT rows: D1, D2. Finding: one DECLINE (out-of-scope), version set in both places, proposed for the retro.
+
+## Merged (2026-12-03)
+
+PR 21 merged as `1db0f30` (fix `6af2494`). On `origin/main` `1db0f30`: `node --test scripts/test/*.test.mjs` → `ℹ tests 681 ℹ pass 679 ℹ fail 0 ℹ skipped 2`. Follow-ups: none filed; the version-in-both-places finding is for the retro.
