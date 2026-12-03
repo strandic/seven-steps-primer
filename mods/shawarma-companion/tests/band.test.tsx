@@ -4012,9 +4012,9 @@ describe('skills-1tr4: the row is measured in screen cells (Q1); characters that
       return ms
     }
     best(16_000)
-    // Readings (review round 3): correct code ×11 to ×16 idle, up to ×58 with every core busy; a full quadratic
-    // rescan ×97 idle, ×204 busy (red); a rescan 8 times lighter ×63 idle (green), ×180 busy. So W14 catches a full
-    // quadratic rescan, not a light one, and a fully busy machine comes near the bound (ruling W3-R4).
+    // Readings (fix review, round 2): correct code ×11 to ×16 idle, up to ×58 with every core busy; a full quadratic
+    // rescan ×97 idle, ×204 busy (red); a rescan 8 times lighter ×63 idle (green), ×180 busy (red). So W14 catches a
+    // full quadratic rescan, not reliably a light one, and a fully busy machine comes near the bound (ruling W3-R4).
     expect(best(256_000) / Math.max(best(16_000), 0.05) < 64).toBe(true)
   })
   // Q4: the joiners shape the text around them: an Indic half form, a Persian non-join, a non-RGI emoji sequence.
