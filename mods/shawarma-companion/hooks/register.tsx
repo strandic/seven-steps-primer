@@ -743,8 +743,14 @@ async function stale($: EngineInterface): Promise<void> {
 
 /** Opens the pane on `marker`; never throws. */
 export async function openOn($: EngineInterface, marker: string | null): Promise<{ isOpen: boolean; err?: unknown }> {
-  await update($, chosen, () => marker).catch(() => undefined)
-  return $.ui.open({ id: PANE, title: 'Shawarma' }).then(() => ({ isOpen: true }), (err: unknown) => ({ isOpen: false, err }))
+  // try, not .catch: a call that throws before it returns a promise must not reject openOn (skills-15ej).
+  try { await update($, chosen, () => marker) } catch { /* the pane opens on the earlier choice */ }
+  try {
+    await $.ui.open({ id: PANE, title: 'Shawarma' })
+    return { isOpen: true }
+  } catch (err) {
+    return { isOpen: false, err }
+  }
 }
 
 /** Button keys, one per ticket; a ticket live in two trees gets its index too. */
