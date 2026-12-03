@@ -208,5 +208,8 @@ Mutants for 3b (each patched into the sketch, `claude plugin test` on the final 
 | W3-D3 | 2026-11-23 | default | §3 register.tsx | — → the comment line beside `wrap="truncate-end"` kept | the code review lane noted it against "no other line"; it has no behaviour |
 | W3-D4 | 2026-11-23 | default | §3 2d | — → `rowText(row, NaN)` left as is | the host gives an integer width, so NaN cannot occur |
 | W3-D5 | 2026-11-23 | default | §2 2e | — → a Hangul filler dropped inside one source cluster left as is | no visible character is added or lost |
+| W4-R1 | 2026-12-03 | the owner (W4-R1, A) | §4 W14 comment; CHANGELOG | "×180 busy" → "×180 busy (red)", "not a light one" → "not reliably a light one", "review round 3" → "fix review, round 2"; changelog "8 cells" → "8 or 9 cells", "about the first 1,000 characters" → "about the first 1,000 letters (fewer for emoji)"; `.claude-plugin/marketplace.json` companion entry → 0.3.7 | the Wave 4 review lane: the lighter rescan read red with every core busy; a title of 100 four-person family emoji shows 93 at 400 columns; Claude Code's marker for a code point above U+FFFF is 9 cells; the marketplace test fails when its entry and the mod's version differ |
+| W4-D1 | 2026-12-03 | default | decisions.md | — → the W3-R4 line's "Round 3 fix review" left as written (append-only); this row names it round 2 | the round 4 review lane: the readings come from the report headed round 2 |
+| W4-D2 | 2026-12-03 | default | CHANGELOG | — → "(fewer for emoji)" kept, though a rare ideograph above U+FFFF also counts two units | the round 4 review lane: 2,000 × U+20000 shows 512 |
 
-unruled: W3-D1, W3-D2, W3-D3, W3-D4, W3-D5
+unruled: W3-D1, W3-D2, W3-D3, W3-D4, W3-D5, W4-D1, W4-D2
