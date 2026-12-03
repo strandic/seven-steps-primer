@@ -5,6 +5,11 @@ All notable changes to the `shawarma-companion` mod. The version is the one in
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.8] - unreleased
+
+### Fixed
+- Opening the pane, from a row's button or from `/shawarma-companion`, could fail with nothing handling the failure: if Claude Code's pane call threw before it returned, the press left an unhandled rejection and the command's hook failed instead of answering. Both now get "could not open": the press does nothing, and the command answers "Shawarma pane could not open: …" (skills-15ej).
+
 ## [0.3.7] - unreleased
 
 ### Fixed
