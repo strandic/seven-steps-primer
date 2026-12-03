@@ -46,3 +46,12 @@ Defaults (`docs/plans/2026-12-03-skills-zugg-marketplace-companion-version/decis
 
 unruled: D1 changelog line for the marketplace fix — default A (none)
 unruled: D2 the 0.3.7 PR merges first with the entry set — default A (close as fixed by it)
+
+## Run (2026-12-03): PR 21
+
+Trivial go; D1 and D2 stood as DEFAULTs (D2 not triggered: `origin/main` `432c259` still listed `0.2.0`, the companion 0.3.7 work unmerged). Branch `fix/zugg-marketplace-version`, fix `6d24eba`, base `432c259`. PR: https://github.com/strandic/skills/pull/21 — Verification, Decisions and Findings tables there.
+
+- Suite `node --test scripts/test/*.test.mjs`: base `ℹ tests 681 ℹ pass 678 ℹ fail 1 ℹ skipped 2`; head `ℹ tests 681 ℹ pass 679 ℹ fail 0 ℹ skipped 2`, the same two skips. No linter configured; JSON parse `json ok`.
+- `claude-personal plugin validate .` at head: `✔ Validation passed`, no `plugins[1]` warning.
+- `check_pr.py <this ticket> <body> --repo .worktrees/zugg --base origin/main` (strandic 0.11.1): `PASS`.
+- DEFAULT rows: D1, D2. Finding: one DECLINE (out-of-scope), version set in both places, proposed for the retro.
