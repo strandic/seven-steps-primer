@@ -1,7 +1,7 @@
 ---
 # skills-gdwc
 title: 'check_pr P11: a default row that moves the run base fails when a §5 rule names the old base commit'
-status: in-progress
+status: completed
 type: bug
 tags:
     - shawarma
@@ -105,3 +105,7 @@ unruled: D4 a rule-id range names each rule in it (S5) — default accept
 ## Run (2026-12-01)
 
 Branch `fix/gdwc-p11-run-base`, cut from origin/main 7ceeb89 (no base move, no W0 row). Tests first (f23dba2, red on the new test only), fix as the sketch (a9907b9). Review round 1: W3-R1 (version in plugin.json and marketplace.json, 0.11.1), W3-R2 (a section cell naming the rule counts, red-first test f1f4387, fix 163acab), W3-R3 ("lowercase" in docstring and changelog), W3-D1 and W3-D2 (brief prose, ruled A); fix-review: W3-R4 (R1's wrong-fix reading and mutant m7). Defaults D1–D4 stood. New tickets: skills-o7im (a bare hex value a rule quotes, D3), skills-zugg (marketplace companion version, red on main before this change). Gate readings and the PR's Verification are in the PR body.
+
+## Closed (2026-12-01)
+
+Fixed in strandic 0.11.1, PR 20, rebase-merged as 0a8cda7. `check_pr.py <brief> <PR body> --repo . --base 7ceeb89 --head 2ea7dca --merged 0a8cda7` on origin/main: `PASS` (P16: decisions.md and §9 unchanged since the merge). Follow-ups: skills-o7im, skills-zugg, skills-wn2q.
