@@ -742,7 +742,7 @@ async function stale($: EngineInterface): Promise<void> {
 }
 
 /** Opens the pane on `marker`; never throws. */
-async function openOn($: EngineInterface, marker: string | null): Promise<{ isOpen: boolean; err?: unknown }> {
+export async function openOn($: EngineInterface, marker: string | null): Promise<{ isOpen: boolean; err?: unknown }> {
   await update($, chosen, () => marker).catch(() => undefined)
   return $.ui.open({ id: PANE, title: 'Shawarma' }).then(() => ({ isOpen: true }), (err: unknown) => ({ isOpen: false, err }))
 }
