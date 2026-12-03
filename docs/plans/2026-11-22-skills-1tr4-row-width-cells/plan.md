@@ -211,5 +211,7 @@ Mutants for 3b (each patched into the sketch, `claude plugin test` on the final 
 | W4-R1 | 2026-12-03 | the owner (W4-R1, A) | §4 W14 comment; CHANGELOG | "×180 busy" → "×180 busy (red)", "not a light one" → "not reliably a light one", "review round 3" → "fix review, round 2"; changelog "8 cells" → "8 or 9 cells", "about the first 1,000 characters" → "about the first 1,000 letters (fewer for emoji)"; `.claude-plugin/marketplace.json` companion entry → 0.3.7 | the Wave 4 review lane: the lighter rescan read red with every core busy; a title of 100 four-person family emoji shows 93 at 400 columns; Claude Code's marker for a code point above U+FFFF is 9 cells; the marketplace test fails when its entry and the mod's version differ |
 | W4-D1 | 2026-12-03 | default | decisions.md | — → the W3-R4 line's "Round 3 fix review" left as written (append-only); this row names it round 2 | the round 4 review lane: the readings come from the report headed round 2 |
 | W4-D2 | 2026-12-03 | default | CHANGELOG | — → "(fewer for emoji)" kept, though a rare ideograph above U+FFFF also counts two units | the round 4 review lane: 2,000 × U+20000 shows 512 |
+| W3-R1 | 2026-12-03 | the owner (W3-R1, A) | §9 | — → review round 1 ruled; its amendments are rows W3-R1-1 to W3-R1-5 | the ruling's own record, so each ruling id has a row |
+| W3-R2 | 2026-12-03 | the owner (W3-R2, A) | §9 | — → review round 2 ruled; its amendments are rows W3-R2-1 to W3-R2-3 | the ruling's own record, so each ruling id has a row |
 
 unruled: W3-D1, W3-D2, W3-D3, W3-D4, W3-D5, W4-D1, W4-D2
