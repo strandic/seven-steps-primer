@@ -22,8 +22,19 @@ const hiddenAtom = atom({ plugin: 'shawarma-companion', key: 'hidden' } as const
  */
 const ownAtom = atom({ plugin: 'shawarma-companion', key: 'own' } as const, NO_OWN)
 let own: Own = NO_OWN
-/** Whether a skill call, a write or a restore set the ticket in this process: the store then never overrides it (lane X2). */
+/**
+ * Whether the ticket was set in this process since it started or since a `/resume` in it (a skill
+ * call, a taken write, a listed ticket, a restore): the store then never overrides it (lane X2).
+ */
 let isOwnSet = false
+/**
+ * Counts the skill calls that set the ticket, and the `/resume`s: a write whose update ends after
+ * a later one takes nothing (review round 1, 3a-F2).
+ */
+let skillSeq = 0
+/** The marker paths a call wrote, in order, and `skillSeq` when the call started. */
+type Wrote = { paths: readonly string[]; seq: number }
+const NO_WROTE: Wrote = { paths: [], seq: -1 }
 /** Whether `own` was read back from `$.state` since this module loaded (a hot reload). */
 let isOwnLoaded = false
 /** The session id and the value the store last took for it (JSON); null when a write is owed. */
@@ -57,16 +68,19 @@ let lastListed: string | null = null
  * What the last scan found, for the pane's reasons (round 2 N1, round 3):
  * `none` until a refresh ran since load, `failed` when the last one threw.
  * `trees` are the trees whose `.shawarma` listing answered; `paths` every
- * listed marker. A picked marker that fails to read is a row (cm2l Q1).
+ * listed marker; `shown` those the band may draw (the session's own, and the
+ * others when `others` is `full`). A picked marker that fails to read is a row (cm2l Q1).
  */
-type Scan = { status: 'none' | 'ok' | 'failed'; trees: Set<string>; paths: Set<string> }
-const NO_SCAN = (status: 'none' | 'failed'): Scan => ({ status, trees: new Set(), paths: new Set() })
+type Scan = { status: 'none' | 'ok' | 'failed'; trees: Set<string>; paths: Set<string>; shown: Set<string> }
+const NO_SCAN = (status: 'none' | 'failed'): Scan => ({ status, trees: new Set(), paths: new Set(), shown: new Set() })
 let lastScan: Scan = NO_SCAN('none')
 
 /** Why the chosen marker is not drawn, from facts the last scan holds only. */
 function reasonFor(want: string): string {
   if (lastScan.status !== 'ok') return 'not shown (not in the last scan)'
-  if (lastScan.paths.has(want)) return `not shown (past the ${MAX_ROWS}-row limit)`
+  if (lastScan.shown.has(want)) return `not shown (past the ${MAX_ROWS}-row limit)`
+  // Review round 1, 3a-F4: listed, but another ticket's run, hidden or counted by `others`.
+  if (lastScan.paths.has(want)) return "not shown (not this session's ticket)"
   const tree = want.slice(0, want.lastIndexOf('/.shawarma/')) || '/'
   return lastScan.trees.has(tree) ? 'no longer active' : 'not shown (not in the last scan)'
 }
@@ -154,7 +168,7 @@ let isBandOn = false
 /** The session's ticket, read back from `$.state` once per module load (a hot reload keeps the state). */
 async function ownNow($: EngineInterface): Promise<Own> {
   if (!isOwnLoaded) {
-    own = await read($, ownAtom).catch(() => own)
+    own = await bounded($, read($, ownAtom)).catch(() => own)
     isOwnLoaded = true
   }
   return own
@@ -165,19 +179,46 @@ async function setOwn($: EngineInterface, next: Own): Promise<void> {
   await ownNow($)
   own = next
   isOwnSet = true
-  await update($, ownAtom, () => next).catch(() => undefined)
+  await bounded($, update($, ownAtom, () => next)).catch(() => undefined)
+}
+
+/**
+ * The id a `/resume` in this process is leaving: the engine raises the resume while `$.session.id`
+ * still answers it (live, 2.1.337), so nothing is restored or stored under it until the id changes.
+ */
+let leaving: string | null = null
+
+/**
+ * Review round 1, 3a-F1: a `/resume` inside a running process binds another session: its stored
+ * ticket is read in at the first update under its id, not this process's. A `/clear` keeps the ticket (D5).
+ */
+async function forget($: EngineInterface): Promise<void> {
+  const asked = await bounded($, $.session.id()).catch(() => null)
+  leaving = typeof asked === 'string' && asked !== '' ? asked : null
+  own = NO_OWN
+  isOwnLoaded = true
+  isOwnSet = false
+  skillSeq += 1
+  restoredFor = null
+  stored = null
+  await bounded($, update($, ownAtom, () => NO_OWN)).catch(() => undefined)
 }
 
 /**
  * skills-4zmj: the ticket after this refresh, then the store. A resumed session reads its stored
  * ticket in once (`restore`). While armed: a ticket whose marker is listed stops the watch (lane X1);
- * else the first marker the session's own calls wrote (`wrote`, in order) that is listed now sets
- * the ticket (Q2, step 3 of the ticket; a deleted marker or one outside the scanned trees is not
- * listed: lane X3, A3b). The store is written when the ticket or the id changed. Never throws.
+ * else the first marker path the session's own calls wrote (`wrote`, in order) that is a listed
+ * marker's path (`byPath`: tree path and real path) sets the ticket (Q2, step 3 of the ticket; a
+ * deleted marker, or one outside the scanned trees with the same name, is not listed: lane X3, A3b,
+ * review round 1 3b-F1). Writes from a call that started before the last skill call take nothing
+ * (3a-F2). The store is written when the ticket or the id changed. Throws only when the engine's
+ * clock does (3b-F4).
  */
-async function settle($: EngineInterface, found: readonly Found[], wrote: readonly string[]): Promise<Own> {
+async function settle($: EngineInterface, found: readonly Found[], wrote: Wrote, byPath: ReadonlyMap<string, string>): Promise<Own> {
   const asked = await bounded($, $.session.id()).catch(() => null)
   const id = typeof asked === 'string' && asked !== '' ? asked : null
+  if (id !== null && id === leaving) return ownNow($)
+  if (id !== null) leaving = null
   if (id !== null && id !== restoredFor) {
     await restore($, id).then(() => { restoredFor = id }, (err: unknown) =>
       $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' }))
@@ -185,7 +226,9 @@ async function settle($: EngineInterface, found: readonly Found[], wrote: readon
   const now0 = await ownNow($)
   if (now0.isArmed) {
     const listed = new Set(found.map(one => one.ticket))
-    const taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket : wrote.find(one => listed.has(one))
+    const paths = wrote.seq === skillSeq ? wrote.paths : []
+    const taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket
+      : paths.map(one => byPath.get(one)).find((one): one is string => one !== undefined)
     if (taken !== undefined) await setOwn($, { ticket: taken, isArmed: false })
   }
   const mine = own
@@ -234,7 +277,7 @@ async function restore($: EngineInterface, id: string): Promise<void> {
 }
 
 /**
- * Q4, skills-bnbu Q1, Q2: at most MAX_PRUNE other `ticket:` entries, and `claims:` entries
+ * Q4, skills-bnbu Q1, Q2: at most MAX_PRUNE other `ticket:` and `claims:` entries together
  * left by 0.3.x (skills-4zmj Q3), examined, from `pruneStart(id)`, wrapping: one untouched
  * for 30 days, dated in the future, or malformed, deleted. The whole pass (key list, reads, deletes)
  * ends RUN_MS after it starts, when the engine's timer fires; a read that
@@ -491,14 +534,14 @@ type Found = { root: string; ticket: string; at: number }
  * `others` count, the others are counted; hidden, they are left out (skills-4zmj).
  */
 function pick(found: Found[], trees: Trees, left: number, ticket: string | null, others: Others): { picked: Found[]; others: Found[];
-  signature: string; shown: number } {
+  signature: string; eligible: Found[] } {
   const ordered = (list: Found[]) => order(list.map(one => ({ ...one, tree: one.root, since: one.at })), trees.own)
   const mine = found.filter(one => ticket !== null && one.ticket === ticket)
   const rest = found.filter(one => ticket === null || one.ticket !== ticket)
   const shown = others === 'full' ? [...ordered(mine), ...ordered(rest)] : ordered(mine)
   const counted = others === 'count' ? rest : []
   const picked = shown.slice(0, MAX_ROWS)
-  return { picked, others: counted, shown: shown.length,
+  return { picked, others: counted, eligible: shown,
     signature: `${picked.map(keyOf).join('\n')}\n#${shown.length - picked.length}\n#${left}\n#${counted.length}` }
 }
 
@@ -511,15 +554,21 @@ export const UNREAD = 'could not be read'
  * counted (Q6). A row whose files fail to read is drawn as an UNREAD problem
  * row: its ticket, nothing it would have read (cm2l Q1).
  */
-async function snapshot($: EngineInterface, trees: Trees, list: Lister, wrote: readonly string[] = []): Promise<{ rows: Snapshot[];
+async function snapshot($: EngineInterface, trees: Trees, list: Lister, wrote: Wrote = NO_WROTE): Promise<{ rows: Snapshot[];
   hidden: { markers: number; trees: number; others: number; otherTickets: string[] }; listed: string; scan: Scan }> {
   const scan = scanned(trees)
   const answered = new Set<string>()
   const found = await markersOf(list, scan.roots, answered)
-  const mine = await settle($, found, wrote)
-  const { picked, others, shown, signature: listed } = pick(found, trees, scan.left, mine.ticket, othersMode)
   const pathOf = (one: Found) => under(one.root, `.shawarma/${MARKER_PREFIX}${one.ticket}`)
-  const facts: Scan = { status: 'ok', trees: answered, paths: new Set(found.map(pathOf)) }
+  const byPath = new Map<string, string>()
+  for (const one of found) {
+    byPath.set(pathOf(one), one.ticket)
+    byPath.set(under(trees.reals.get(one.root) ?? one.root, `.shawarma/${MARKER_PREFIX}${one.ticket}`), one.ticket)
+  }
+  const mine = await settle($, found, wrote, byPath)
+  const { picked, others, eligible, signature: listed } = pick(found, trees, scan.left, mine.ticket, othersMode)
+  const shown = eligible.length
+  const facts: Scan = { status: 'ok', trees: answered, paths: new Set(found.map(pathOf)), shown: new Set(eligible.map(pathOf)) }
   const hidden = { markers: shown - picked.length, trees: scan.left, others: others.length,
     otherTickets: [...new Set(others.map(one => one.ticket))].sort().slice(0, MAX_ROWS) }
   for (const marker of realDirs.keys()) if (!facts.paths.has(marker)) realDirs.delete(marker)
@@ -559,7 +608,7 @@ async function readMainCwd($: EngineInterface): Promise<void> {
  * `wrote`: the tickets of the markers this session's call just wrote, in order (skills-4zmj).
  */
 async function refresh($: EngineInterface, trees: Trees | null = null, list: Lister = lister($), isSub = false,
-  wrote: readonly string[] = []): Promise<void> {
+  wrote: Wrote = NO_WROTE): Promise<void> {
   const next = await (async () => {
     const at = trees ?? (await discover($, isSub))
     if (isCwdLost) throw new Error('working directory not read')
@@ -627,7 +676,7 @@ async function stale($: EngineInterface): Promise<void> {
   // W3-R3: the check's own read lost empties the band now, not at the next tick.
   if (isCwdLost) { await refresh($); return }
   const found = await markersOf(list, scan.roots)
-  const mine = await settle($, found, [])
+  const mine = await settle($, found, NO_WROTE, new Map())
   let isChanged = lastListed === null || pick(found, trees, scan.left, mine.ticket, othersMode).signature !== lastListed
   for (const row of rows) {
     if (isChanged) break
@@ -672,6 +721,11 @@ function keysOf(rows: readonly Snapshot[]): string[] {
   return rows.map((row, i) => (rows.filter(other => other.ticket === row.ticket).length > 1 ? `row:${row.ticket}:${i}` : `row:${row.ticket}`))
 }
 
+/** Whether a tool or command result says the call failed or was refused (`isError`, `deny`). */
+function isRefused(result: unknown): boolean {
+  return result === null || typeof result !== 'object' || (result as { isError?: unknown }).isError === true || 'deny' in result
+}
+
 /** skills-4zmj Q1: the `others` setting, read at register. */
 let othersMode: Others = 'hidden'
 
@@ -681,6 +735,7 @@ async function onSkill($: EngineInterface, skill: unknown, args: unknown): Promi
   if (ticket === null) return false
   // A name longer than a file name can be names no marker: the session waits for its own write, storing no long text.
   await setOwn($, { ticket: fitsName(ticket) ? ticket : null, isArmed: true })
+  skillSeq += 1
   return true
 }
 
@@ -709,16 +764,17 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const isMain = (e as { agentId?: unknown }).agentId === undefined
     if (e.tool === 'Skill') {
-      // D1, D3: the Skill tool's input names the skill and its arguments (spike Q2).
+      // D1, D3: the Skill tool's input names the skill and its arguments (spike Q2). A call refused or
+      // failed beneath sets nothing (review round 1, 3a-F3).
       const input = e as { skill?: unknown; args?: unknown }
-      const isSet = isMain && await onSkill($, input.skill, input.args).catch(() => false)
       const result = await next(e)
-      if (isSet) await refresh($, null, lister($))
+      if (isMain && !isRefused(result) && await onSkill($, input.skill, input.args).catch(() => false)) await refresh($, null, lister($))
       return result
     }
     if (!WRITERS.has(e.tool)) return next(e)
     // The hook's own cwd: a subagent's in a subagent's call (d.ts `$.session.cwd`), for its relative paths.
     const cwd = await bounded($, $.session.cwd()).catch(() => null)
+    const seq = skillSeq
     const result = await next(e)
     if (isMain) await readMainCwd($)
     // Q2 (skills-4zmj): the markers the call wrote by path: a file tool's path (relative to the cwd read
@@ -728,7 +784,7 @@ export const register: Register = (on, options) => {
     const paths = typeof path === 'string' && path !== '' && (path.startsWith('/') || cwd !== null) ? [resolvePath(cwd ?? '/', path)] : []
     if (e.tool === 'Bash' && 'result' in result) paths.push(...changedFiles(result.result).map(one => resolvePath('/', one)))
     const isFailed = (result as { isError?: unknown }).isError === true
-    const wrote = isFailed ? [] : [...new Set(paths.map(markerTicket).filter((one): one is string => one !== null))]
+    const wrote = { paths: isFailed ? [] : [...new Set(paths.filter(one => markerTicket(one) !== null))], seq }
     await refresh($, null, lister($), !isMain, wrote)
     return result
   })
@@ -743,8 +799,20 @@ export const register: Register = (on, options) => {
   })
 
   // D3: a typed `/shawarma plan <ticket>` (or `/<plugin>:shawarma …`) arrives here with its arguments (spike Q1).
+  // The command runs first: a command that fails beneath (it throws; a command result has no deny)
+  // sets nothing, and the call beneath does not wait for the refresh (review round 1, 3a-F3, 3a-F5).
   on('command.run', async ($, e, next) => {
+    const result = await next(e)
     if (await onSkill($, e.command, e.args).catch(() => false)) await refresh($, null, lister($))
+    return result
+  })
+
+  // Review round 1, 3a-F1: a `/resume` in a running process (classic SessionStart, source `resume`).
+  on('classic.SessionStart', async ($, e, next) => {
+    if ((e as { source?: unknown }).source === 'resume') {
+      await forget($)
+      await refresh($, null, lister($))
+    }
     return next(e)
   })
 
