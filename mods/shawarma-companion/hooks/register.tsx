@@ -3,9 +3,10 @@ import type { EngineInterface, FsEntry, Register, Timer } from 'claude-code'
 
 import type { Snapshot } from '../types'
 import {
-  CLAIM_TTL_MS, MARKER_PREFIX, changedFiles, claimKey, pruneStart, clean, order, ownTree, parseClaimed, parentOf, decisionRows, parseDecisions, parseGitdir, parseMarker, parseTitle, parseWorktrees,
-  MAX_ROWS, MAX_TREES, isInside, isStaleAt, labelOf, moreText, redSet, resolvePath, rowText, section, ticketOf, under,
+  CLAIM_TTL_MS, MARKER_PREFIX, NO_OWN, changedFiles, pruneStart, clean, order, ownTree, ownKey, othersOf, parseClaimed, parseOwn, parentOf, decisionRows, parseDecisions, parseGitdir, parseMarker, parseTitle, parseWorktrees,
+  MAX_ROWS, MAX_TREES, fitsName, isInside, isStaleAt, labelOf, markerTicket, moreText, redSet, resolvePath, rowText, section, skillTicket, ticketOf, under,
 } from './model'
+import type { Others, Own } from './model'
 
 const PANE = 'shawarma-companion'
 /** One row per live marker, in drawing order (Q4). */
@@ -15,71 +16,23 @@ const chosen = atom({ plugin: 'shawarma-companion', key: 'chosen' } as const, nu
 /** Q6, round 2 N3: markers listed but not read, and worktrees not scanned: one dimmed more-row. */
 const hiddenAtom = atom({ plugin: 'shawarma-companion', key: 'hidden' } as const, { markers: 0, trees: 0, others: 0, otherTickets: [] as string[] })
 /**
- * s6qg Q1: the tree roots this session claimed, as `git worktree list` (or the
- * fallback) spells them. Claims only grow. Kept in `$.state` (a hot reload keeps
- * it), in `lastClaims` (a `/clear` keeps the process), and in the store under
- * the session id (a `--resume` starts a new process, Q4).
+ * skills-4zmj: the session's ticket (`Own`). Kept in `$.state` (a hot reload keeps it),
+ * in `own` (a `/clear` keeps the process, D5), and in the store under the session id
+ * (a `--resume` starts a new process).
  */
-const claimsAtom = atom({ plugin: 'shawarma-companion', key: 'claims' } as const, [])
-/** The claims last written, kept across a `/clear` in the same process (Q4). */
-let lastClaims: readonly string[] = []
-/** The session id the store last held these claims for: a `/clear` changes the id, so the next claim writes again. */
-let storedFor: string | null = null
-/** How many trees the last write that landed for `storedFor` held (lane 3a F6). */
-let storedCount = 0
-/** N2: a store write was given up on and may land later: each claim reads the entry back and rewrites a short one. */
-let isStoreUncertain = false
+const ownAtom = atom({ plugin: 'shawarma-companion', key: 'own' } as const, NO_OWN)
+let own: Own = NO_OWN
+/** Whether a skill call, a write or a restore set the ticket in this process: the store then never overrides it (lane X2). */
+let isOwnSet = false
+/** Whether `own` was read back from `$.state` since this module loaded (a hot reload). */
+let isOwnLoaded = false
+/** The session id and the value the store last took for it (JSON); null when a write is owed. */
+let stored: { id: string; value: string } | null = null
 /**
- * The session id whose stored claims were read in (Q4). Set only once that read
- * succeeded: until then the store is not written for that id, so a failed read
- * never overwrites what a resumed session had (lane A9c).
+ * The session id whose stored ticket was read in. Set only once that read succeeded: until then
+ * the store is not written for that id, so a failed read never overwrites what a resumed session had.
  */
 let restoredFor: string | null = null
-/**
- * Q3, lane A9a: the folders of the last MAX_FOLDERS paths this session's tools
- * wrote. Each refresh places them again against the trees it lists, so a write
- * into a worktree git did not list yet (made in the same turn) claims it once
- * listed.
- */
-const folders: string[] = []
-export const MAX_FOLDERS = 64
-/**
- * Lane round 2 B4a2: every folder and call span of the current main turn, kept
- * until that turn's end refresh has placed them against a fresh worktree list,
- * at most MAX_TURN each; the last MAX_FOLDERS and MAX_WINDOWS carry over.
- */
-const turnFolders: string[] = []
-const turnWindows: { from: number; to: number }[] = []
-export const MAX_TURN = 4096
-/** Lane round 2 B2e: a marker this close to a call span counts as written in it (file times rounded to the second, clock skew). */
-export const WINDOW_SLACK_MS = 2_000
-/**
- * s6qg D1: the time spans of this session's last MAX_WINDOWS writing tool calls,
- * main session and subagents. A marker whose time falls in one claims its tree,
- * whatever tool wrote it (a Bash write into another worktree is in no
- * changed-files list: probed).
- */
-const windows: { from: number; to: number }[] = []
-export const MAX_WINDOWS = 64
-/**
- * skills-5w5c: the spans of the writing calls the engine has not ended or
- * abandoned, main session and subagents. Nothing evicts one from this set: the
- * call's end removes it, before anything it awaits, and so does `next.signal`
- * aborting (an interrupt, a hook above answering first, this hook out of
- * budget). So a turn end or newer calls cannot drop the span of a call still
- * running. `windows` and `turnWindows` hold the same span object, as before, so
- * the call's end closes it there too; a span whose end is not recorded (an
- * abandoned call, or a failed end-time clock read) stays open there until
- * evicted (skills-blde).
- */
-const openWindows = new Set<{ from: number; to: number }>()
-/**
- * Lane round 3 C3: the marker paths of the last listing. Only a marker absent
- * from it whose time falls in a call span claims its tree, so another session's
- * rewrites of its own marker during this session's calls claim nothing. Null
- * until the first listing since load.
- */
-let lastSeen: Set<string> | null = null
 /** The main session's working directory, last read outside a subagent's hook (lane A9g). */
 let mainCwd: string | null = null
 /**
@@ -91,27 +44,9 @@ let mainCwd: string | null = null
  * found before (W3-R1, W3-R3).
  */
 let isCwdLost = false
-/**
- * s6qg S1: a written folder in no tree as written (a Write spelled through a
- * link, `/tmp/…` for `/private/tmp/…`) has its real path asked, at most this many
- * folders per refresh, each answer kept until the turn ends; past the cap, or
- * with no answer in RUN_MS, it claims nothing that refresh.
- */
-export const MAX_RESOLVE = 8
-/** Per folder, its real path or null, asked this turn (cleared with `worktrees`). */
-const folderReals = new Map<string, string | null>()
 /** Q4: at most this many other store keys are examined per session id. */
 export const MAX_PRUNE = 100
 
-/** `items` as a list holding each once, the last MAX newest, after appending `more`. */
-function remember<T>(list: T[], more: readonly T[], max: number, same: (a: T, b: T) => boolean): void {
-  for (const one of more) {
-    const at = list.findIndex(other => same(other, one))
-    if (at !== -1) list.splice(at, 1)
-    list.push(one)
-  }
-  if (list.length > max) list.splice(0, list.length - max)
-}
 /**
  * The check's signature (round 2 N4): the markers that would be drawn, from
  * the listings, plus the hidden counts. A hidden marker rewritten while it
@@ -216,84 +151,63 @@ let check: Timer | null = null
 /** Set from `options.band` at register: the check runs only while a row can be drawn. */
 let isBandOn = false
 
+/** The session's ticket, read back from `$.state` once per module load (a hot reload keeps the state). */
+async function ownNow($: EngineInterface): Promise<Own> {
+  if (!isOwnLoaded) {
+    own = await read($, ownAtom).catch(() => own)
+    isOwnLoaded = true
+  }
+  return own
+}
+
+/** Sets the session's ticket in the module and in `$.state`; the next refresh stores it. */
+async function setOwn($: EngineInterface, next: Own): Promise<void> {
+  await ownNow($)
+  own = next
+  isOwnSet = true
+  await update($, ownAtom, () => next).catch(() => undefined)
+}
+
 /**
- * s6qg Q1, Q3, Q4: the trees this session claims now: those already claimed;
- * the trees holding the main session's working directory and the project root;
- * the trees of the recent written folders, placed against `trees` now; and the
- * trees of the listed markers whose time falls in one of this session's writing
- * calls (D1). Written to `$.state` by merging (two refreshes can run at once:
- * lane A9e), and to the store when they changed or the session id did, once the
- * stored claims for that id were read in. A failed call claims less, never throws.
+ * skills-4zmj: the ticket after this refresh, then the store. A resumed session reads its stored
+ * ticket in once (`restore`). While armed: a ticket whose marker is listed stops the watch (lane X1);
+ * else the first marker the session's own calls wrote (`wrote`, in order) that is listed now sets
+ * the ticket (Q2, step 3 of the ticket; a deleted marker or one outside the scanned trees is not
+ * listed: lane X3, A3b). The store is written when the ticket or the id changed. Never throws.
  */
-async function claim($: EngineInterface, trees: Trees, found: readonly Found[], isSub = false): Promise<Set<string>> {
-  // F8: an id that is not a non-empty string is no id (no shared `claims:undefined` key).
-  const asked0 = await bounded($, $.session.id()).catch(() => null)
-  const id = typeof asked0 === 'string' && asked0 !== '' ? asked0 : null
+async function settle($: EngineInterface, found: readonly Found[], wrote: readonly string[]): Promise<Own> {
+  const asked = await bounded($, $.session.id()).catch(() => null)
+  const id = typeof asked === 'string' && asked !== '' ? asked : null
   if (id !== null && id !== restoredFor) {
     await restore($, id).then(() => { restoredFor = id }, (err: unknown) =>
       $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' }))
   }
-  const held = new Set([...lastClaims, ...(await read($, claimsAtom))])
-  const before = held.size
-  // B7f: a subagent's hook reads its own cwd: with no main cwd known yet, the root alone.
-  const cwd = mainCwd ?? (isSub ? null : await bounded($, $.session.cwd()).catch(() => null))
-  const root = await bounded($, $.session.root()).catch(() => null)
-  // S1: the engine gives the cwd and the root as real paths (probed): placed as written, else against each root's real path (B7a).
-  for (const path of [cwd, root]) {
-    const tree = path === null ? null : byReal(trees, path) ?? ownTree(path, trees.roots)
-    if (tree !== null) held.add(tree)
+  const now0 = await ownNow($)
+  if (now0.isArmed) {
+    const listed = new Set(found.map(one => one.ticket))
+    const taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket : wrote.find(one => listed.has(one))
+    if (taken !== undefined) await setOwn($, { ticket: taken, isArmed: false })
   }
-  const realRoots = trees.roots.map(one => ({ root: one, real: trees.reals.get(one) ?? one }))
-  let asked = 0
-  for (const folder of new Set([...folders, ...turnFolders])) {
-    const tree = ownTree(folder, trees.roots)
-    if (tree !== null) held.add(tree)
-    // A9a: a folder under a root that git may not list yet is placed again next refresh; one in no tree, through its real path.
-    if (tree !== null || trees.roots.length === 0) continue
-    if (!folderReals.has(folder)) {
-      if (asked >= MAX_RESOLVE) continue
-      asked += 1
-      folderReals.set(folder, await realOf($, folder))
-    }
-    const real = folderReals.get(folder) ?? null
-    const hit = real === null ? undefined
-      : realRoots.filter(one => isInside(one.real, real)).sort((a, b) => b.real.length - a.real.length)[0]
-    if (hit !== undefined) held.add(hit.root)
+  const mine = own
+  const value = JSON.stringify(mine.ticket)
+  // A session with no ticket that never had one stores nothing (as 0.3.x stored no claims for a session in no tree).
+  const isBlank = mine.ticket === null && stored?.id !== id
+  if (id === null || id !== restoredFor || isBlank || (stored?.id === id && stored.value === value)) return mine
+  const at = await $.clock.now()
+  const key = ownKey(id)
+  // A conditional write: one given up on that lands after a newer one is refused, as the version moved.
+  const write = async () => {
+    const held = await $.store.get(key, { isVersioned: true })
+    return $.store.set(key, { ticket: mine.ticket, at }, { ifVersion: held.version })
   }
-  const spans = [...windows, ...turnWindows, ...openWindows]
-  const seen = lastSeen
-  const pathOf = (one: Found) => under(one.root, `.shawarma/${MARKER_PREFIX}${one.ticket}`)
-  for (const one of found) {
-    if (seen === null || seen.has(pathOf(one))) continue
-    if (spans.some(span => one.at >= span.from - WINDOW_SLACK_MS && one.at <= span.to + WINDOW_SLACK_MS)) held.add(one.root)
-  }
-  lastSeen = new Set(found.map(pathOf))
-  // F6: the entry is rewritten until a write holding every claim has landed (writes may land out of order).
-  let isShort = false
-  if (isStoreUncertain && id !== null && id === restoredFor && id === storedFor) {
-    const back = await within($, $.store.get(claimKey(id)))
-    const entry = back.kind === 'ok' ? parseClaimed(back.value) : null
-    isShort = back.kind === 'ok' && (entry === null || lastClaims.some(tree => !entry.trees.includes(tree)))
-  }
-  if (!isShort && held.size === before && (id === null || (id === storedFor && storedCount === lastClaims.length))) return held
-  const all = await update($, claimsAtom, prev => [...new Set([...(prev ?? []), ...held])])
-  lastClaims = [...new Set([...lastClaims, ...all])]
-  // F8: a session that claimed no tree writes no entry.
-  if (id !== null && id === restoredFor && lastClaims.length > 0) {
-    const now = await $.clock.now()
-    const trees = [...lastClaims]
-    // The write that lands last is what the store holds: its size, so a smaller one landing late is written again.
-    await bounded($, $.store.set(claimKey(id), { trees, at: now })).then(() => {
-      storedFor = id
-      storedCount = trees.length
-    }, (err: unknown) => {
-      // N2: a write given up on may still land later: the next claim writes the whole list again, and later ones check.
-      storedFor = null
-      isStoreUncertain = true
-      $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' })
-    })
-  }
-  return new Set(lastClaims)
+  await bounded($, write()).then(out => {
+    // Refused: another write landed between the read and this one; the next refresh writes again.
+    stored = out.isSet ? { id, value } : null
+  }, (err: unknown) => {
+    stored = null
+    $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' })
+  })
+  return mine
 }
 
 /** The root whose real path holds the real path `path`, the longest, else null (B7a). */
@@ -307,23 +221,22 @@ function byReal(trees: Trees, path: string): string | null {
 }
 
 /**
- * Q4: the claims stored for `id` (a `--resume`) read in, then the other
- * `claims:` entries pruned (`prune`). Throws when the read of `id`'s entry fails.
+ * The ticket stored for `id` read in when this process has none from a skill call or a write
+ * (a `--resume`), then the other entries pruned (`prune`). Throws when the read of `id`'s entry fails.
  */
 async function restore($: EngineInterface, id: string): Promise<void> {
   const now = await $.clock.now()
-  const mine = parseClaimed(await bounded($, $.store.get(claimKey(id))))
-  if (mine !== null) {
-    const all = await update($, claimsAtom, prev => [...new Set([...(prev ?? []), ...lastClaims, ...mine.trees])])
-    lastClaims = all
-  }
+  const mine = parseOwn(await bounded($, $.store.get(ownKey(id))))
+  const held = await ownNow($)
+  // A resumed session watches again until its ticket's marker is listed (Q3: only the ticket is stored).
+  if (mine !== null && !isOwnSet && held.ticket === null) await setOwn($, { ticket: mine.ticket, isArmed: true })
   await prune($, id, now)
 }
 
 /**
- * Q4, skills-bnbu Q1, Q2: at most MAX_PRUNE other `claims:` entries examined,
- * from `pruneStart(id)`, wrapping: one untouched for 30 days, dated in the
- * future, or malformed, deleted. The whole pass (key list, reads, deletes)
+ * Q4, skills-bnbu Q1, Q2: at most MAX_PRUNE other `ticket:` entries, and `claims:` entries
+ * left by 0.3.x (skills-4zmj Q3), examined, from `pruneStart(id)`, wrapping: one untouched
+ * for 30 days, dated in the future, or malformed, deleted. The whole pass (key list, reads, deletes)
  * ends RUN_MS after it starts, when the engine's timer fires; a read that
  * fails or answers none skips its entry; a call still running at the deadline
  * ends the pass, and a delete given up on may still land. Never throws.
@@ -340,7 +253,7 @@ async function prune($: EngineInterface, id: string, now: number): Promise<void>
     const listed = await race($.store.keys())
     if (listed.kind !== 'ok' || !Array.isArray(listed.value)) return
     const keys = listed.value.filter((key): key is string =>
-      typeof key === 'string' && key.startsWith('claims:') && key !== claimKey(id))
+      typeof key === 'string' && (key.startsWith('claims:') || key.startsWith('ticket:')) && key !== ownKey(id))
     const start = pruneStart(id, keys.length)
     for (let i = 0; i < Math.min(keys.length, MAX_PRUNE); i++) {
       const key = keys[(start + i) % keys.length] as string
@@ -349,7 +262,7 @@ async function prune($: EngineInterface, id: string, now: number): Promise<void>
       if (read.kind === 'late') return
       // A key listed but unset reads as `undefined`: nothing to delete, and a fault answering none spares a live entry.
       if (read.kind === 'failed' || read.value === undefined) continue
-      const entry = parseClaimed(read.value)
+      const entry = key.startsWith('ticket:') ? parseOwn(read.value) : parseClaimed(read.value)
       if (entry === null || now - entry.at > CLAIM_TTL_MS || entry.at > now + CLAIM_TTL_MS) {
         if ((await race($.store.delete(key))).kind === 'late') return
       }
@@ -561,11 +474,10 @@ async function rowOf($: EngineInterface, list: Lister, found: { root: string; ti
   return { ...base, title: title ?? dirName, step: parsed.step, planDir: dir, planAt, decisionsAt, decisions }
 }
 
-/** The trees scanned: the own tree first, then the claimed trees (lane 3a F4), at most MAX_TREES (Q6); how many were left out. */
+/** The trees scanned: the own tree first, at most MAX_TREES (Q6); how many were left out. */
 function scanned(trees: Trees): { roots: string[]; left: number } {
-  const claimed = new Set(lastClaims)
   const rest = trees.roots.filter(root => root !== trees.own)
-  const all = [...(trees.own === null ? [] : [trees.own]), ...rest.filter(root => claimed.has(root)), ...rest.filter(root => !claimed.has(root))]
+  const all = [...(trees.own === null ? [] : [trees.own]), ...rest]
   return { roots: all.slice(0, MAX_TREES), left: Math.max(0, all.length - MAX_TREES) }
 }
 
@@ -574,15 +486,20 @@ const keyOf = (one: { root: string; ticket: string; at: number }) => `${under(on
 /** A listed marker: its tree root, its ticket and its time. */
 type Found = { root: string; ticket: string; at: number }
 /**
- * The markers to draw, in order, and the signature the check compares (N4):
- * only markers of claimed trees are drawn (s6qg Q1); the others are counted.
+ * The markers to draw, in order, and the signature the check compares (N4): the
+ * session's ticket's markers, then, with `others` full, every other marker; with
+ * `others` count, the others are counted; hidden, they are left out (skills-4zmj).
  */
-function pick(found: Found[], trees: Trees, left: number, claims: ReadonlySet<string>): { picked: Found[]; others: Found[];
-  signature: string } {
-  const mine = found.filter(one => claims.has(one.root))
-  const others = found.filter(one => !claims.has(one.root))
-  const picked = order(mine.map(one => ({ ...one, tree: one.root, since: one.at })), trees.own).slice(0, MAX_ROWS)
-  return { picked, others, signature: `${picked.map(keyOf).join('\n')}\n#${mine.length - picked.length}\n#${left}\n#${others.length}` }
+function pick(found: Found[], trees: Trees, left: number, ticket: string | null, others: Others): { picked: Found[]; others: Found[];
+  signature: string; shown: number } {
+  const ordered = (list: Found[]) => order(list.map(one => ({ ...one, tree: one.root, since: one.at })), trees.own)
+  const mine = found.filter(one => ticket !== null && one.ticket === ticket)
+  const rest = found.filter(one => ticket === null || one.ticket !== ticket)
+  const shown = others === 'full' ? [...ordered(mine), ...ordered(rest)] : ordered(mine)
+  const counted = others === 'count' ? rest : []
+  const picked = shown.slice(0, MAX_ROWS)
+  return { picked, others: counted, shown: shown.length,
+    signature: `${picked.map(keyOf).join('\n')}\n#${shown.length - picked.length}\n#${left}\n#${counted.length}` }
 }
 
 /** cm2l Q1: the problem a row reads when its marker, plan dir or plan files fail to read. */
@@ -594,18 +511,16 @@ export const UNREAD = 'could not be read'
  * counted (Q6). A row whose files fail to read is drawn as an UNREAD problem
  * row: its ticket, nothing it would have read (cm2l Q1).
  */
-async function snapshot($: EngineInterface, trees: Trees, list: Lister, isSub = false, mark: { isPlaced: boolean } = { isPlaced: false }): Promise<{ rows: Snapshot[];
+async function snapshot($: EngineInterface, trees: Trees, list: Lister, wrote: readonly string[] = []): Promise<{ rows: Snapshot[];
   hidden: { markers: number; trees: number; others: number; otherTickets: string[] }; listed: string; scan: Scan }> {
   const scan = scanned(trees)
   const answered = new Set<string>()
   const found = await markersOf(list, scan.roots, answered)
-  const claims = await claim($, trees, found, isSub)
-  // W3-R6: placed once the claim has run against a git list, even if a later step (the context figure) throws.
-  mark.isPlaced = trees.isFromGit === true
-  const { picked, others, signature: listed } = pick(found, trees, scan.left, claims)
+  const mine = await settle($, found, wrote)
+  const { picked, others, shown, signature: listed } = pick(found, trees, scan.left, mine.ticket, othersMode)
   const pathOf = (one: Found) => under(one.root, `.shawarma/${MARKER_PREFIX}${one.ticket}`)
   const facts: Scan = { status: 'ok', trees: answered, paths: new Set(found.map(pathOf)) }
-  const hidden = { markers: found.length - others.length - picked.length, trees: scan.left, others: others.length,
+  const hidden = { markers: shown - picked.length, trees: scan.left, others: others.length,
     otherTickets: [...new Set(others.map(one => one.ticket))].sort().slice(0, MAX_ROWS) }
   for (const marker of realDirs.keys()) if (!facts.paths.has(marker)) realDirs.delete(marker)
   for (const marker of lateDirs.keys()) if (!facts.paths.has(marker)) lateDirs.delete(marker)
@@ -641,15 +556,15 @@ async function readMainCwd($: EngineInterface): Promise<void> {
 /**
  * Never throws: a failed discovery or pass draws nothing, and a row whose files fail to read is drawn as
  * `could not be read`, never with a value read earlier.
- * Returns true only when this refresh's claim placed the session's folders against a git list (W3-R5, W3-R6).
+ * `wrote`: the tickets of the markers this session's call just wrote, in order (skills-4zmj).
  */
-async function refresh($: EngineInterface, trees: Trees | null = null, list: Lister = lister($), isSub = false): Promise<boolean> {
-  const mark = { isPlaced: false }
+async function refresh($: EngineInterface, trees: Trees | null = null, list: Lister = lister($), isSub = false,
+  wrote: readonly string[] = []): Promise<void> {
   const next = await (async () => {
     const at = trees ?? (await discover($, isSub))
     if (isCwdLost) throw new Error('working directory not read')
     lastTrees = at
-    return snapshot($, at, list, isSub, mark)
+    return snapshot($, at, list, wrote)
   })().catch((err: unknown) => {
     $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' })
     return { rows: [] as Snapshot[], hidden: { markers: 0, trees: 0, others: 0, otherTickets: [] as string[] }, listed: null,
@@ -662,7 +577,6 @@ async function refresh($: EngineInterface, trees: Trees | null = null, list: Lis
   // cm2l Q3: a failed refresh while the check runs keeps it running, so the rows come back once the error clears.
   watch($, next.rows.length > 0 || moreText(next.hidden.markers, next.hidden.trees, next.hidden.others) !== null
     || (next.scan.status === 'failed' && check !== null))
-  return mark.isPlaced
 }
 
 /** cm2l Q3: a check that throws acts as a failed refresh: no rows, no counts, the scan failed; the check goes on. */
@@ -708,13 +622,13 @@ async function stale($: EngineInterface): Promise<void> {
   const trees = lastTrees
   const list = lister($)
   const scan = scanned(trees)
-  // A9i: the timer reads the session's own directory; a `/cd` with no tool call is claimed here.
+  // A9i: the timer reads the session's own directory; a `/cd` with no tool call moves the own tree here.
   await readMainCwd($)
   // W3-R3: the check's own read lost empties the band now, not at the next tick.
   if (isCwdLost) { await refresh($); return }
   const found = await markersOf(list, scan.roots)
-  const claims = await claim($, trees, found)
-  let isChanged = lastListed === null || pick(found, trees, scan.left, claims).signature !== lastListed
+  const mine = await settle($, found, [])
+  let isChanged = lastListed === null || pick(found, trees, scan.left, mine.ticket, othersMode).signature !== lastListed
   for (const row of rows) {
     if (isChanged) break
     // cm2l Q2: a row that could not be read is read again each pass, for as long as it fails; so is a plan dir that did
@@ -758,13 +672,25 @@ function keysOf(rows: readonly Snapshot[]): string[] {
   return rows.map((row, i) => (rows.filter(other => other.ticket === row.ticket).length > 1 ? `row:${row.ticket}:${i}` : `row:${row.ticket}`))
 }
 
+/** skills-4zmj Q1: the `others` setting, read at register. */
+let othersMode: Others = 'hidden'
+
+/** skills-4zmj D1, D2: a main-session call of the shawarma skill naming a ticket sets it and arms the next write. */
+async function onSkill($: EngineInterface, skill: unknown, args: unknown): Promise<boolean> {
+  const ticket = skillTicket(skill, args)
+  if (ticket === null) return false
+  // A name longer than a file name can be names no marker: the session waits for its own write, storing no long text.
+  await setOwn($, { ticket: fitsName(ticket) ? ticket : null, isArmed: true })
+  return true
+}
+
 export const register: Register = (on, options) => {
   isBandOn = options.band === true
+  othersMode = othersOf(options.others)
   on('session.start', async ($, e, next) => {
     worktrees.clear()
     lateDirs.clear()
-    folderReals.clear()
-    storedFor = null
+    stored = null
     restoredFor = null
     mainCwd = e.cwd
     isCwdLost = false
@@ -781,54 +707,44 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', async ($, e, next) => {
+    const isMain = (e as { agentId?: unknown }).agentId === undefined
+    if (e.tool === 'Skill') {
+      // D1, D3: the Skill tool's input names the skill and its arguments (spike Q2).
+      const input = e as { skill?: unknown; args?: unknown }
+      const isSet = isMain && await onSkill($, input.skill, input.args).catch(() => false)
+      const result = await next(e)
+      if (isSet) await refresh($, null, lister($))
+      return result
+    }
     if (!WRITERS.has(e.tool)) return next(e)
     // The hook's own cwd: a subagent's in a subagent's call (d.ts `$.session.cwd`), for its relative paths.
     const cwd = await bounded($, $.session.cwd()).catch(() => null)
-    // Lane 3a F1, F2: the span is open while the call runs, so a refresh during it (the 15 s check, a parallel
-    // call) already counts a marker the call writes.
-    const span = { from: await $.clock.now(), to: Number.POSITIVE_INFINITY }
-    remember(windows, [span], MAX_WINDOWS, () => false)
-    remember(turnWindows, [span], MAX_TURN, () => false)
-    openWindows.add(span)
-    const release = () => { openWindows.delete(span) }
-    if (next.signal.aborted) release()
-    else next.signal.addEventListener('abort', release, { once: true })
-    // N1: a closed span is remembered again as the newest, so a long call's span outlives newer calls and a turn end.
-    const result = await next(e).finally(async () => {
-      // skills-5w5c: released first, so a clock read that fails or never answers cannot keep it in openWindows.
-      release()
-      span.to = await $.clock.now()
-      remember(windows, [span], MAX_WINDOWS, (a, b) => a === b)
-      remember(turnWindows, [span], MAX_TURN, (a, b) => a === b)
-    })
-    const isMain = (e as { agentId?: unknown }).agentId === undefined
+    const result = await next(e)
     if (isMain) await readMainCwd($)
-    // Q3: a file tool's path (relative to the cwd read before the call) or a Bash call's changed files claim their trees.
+    // Q2 (skills-4zmj): the markers the call wrote by path: a file tool's path (relative to the cwd read
+    // before the call), or a Bash call's changed files. A call that failed wrote nothing of its own.
     const input = e as { file_path?: unknown; notebook_path?: unknown }
     const path = e.tool === 'NotebookEdit' ? input.notebook_path : e.tool === 'Bash' ? undefined : input.file_path
     const paths = typeof path === 'string' && path !== '' && (path.startsWith('/') || cwd !== null) ? [resolvePath(cwd ?? '/', path)] : []
-    // Lane finding 5: changed files are folded like a tool's path (`..`, `//`).
     if (e.tool === 'Bash' && 'result' in result) paths.push(...changedFiles(result.result).map(one => resolvePath('/', one)))
-    remember(folders, paths.map(parentOf), MAX_FOLDERS, (a, b) => a === b)
-    remember(turnFolders, paths.map(parentOf), MAX_TURN, (a, b) => a === b)
-    await refresh($, null, lister($), !isMain)
+    const isFailed = (result as { isError?: unknown }).isError === true
+    const wrote = isFailed ? [] : [...new Set(paths.map(markerTicket).filter((one): one is string => one !== null))]
+    await refresh($, null, lister($), !isMain, wrote)
     return result
   })
 
   on('turn.complete', async ($, e, next) => {
     worktrees.clear()
     lateDirs.clear()
-    folderReals.clear()
     const isMain = (e as { agentId?: unknown }).agentId === undefined
     if (isMain) await readMainCwd($)
-    const isPlaced = await refresh($, null, lister($), !isMain)
-    // B4a2: the main turn's end placed this turn's folders and spans against a fresh git list; the last 64 carry
-    // over. C6b3: a turn end listed by the fallback (git failed) keeps them for the next turn. W3-R4, W3-R5: so does a
-    // turn end whose own refresh placed nothing (its cwd read was lost), even if a 15 s check read the directory meanwhile.
-    if (isMain && isPlaced) {
-      turnFolders.splice(0)
-      turnWindows.splice(0)
-    }
+    await refresh($, null, lister($), !isMain)
+    return next(e)
+  })
+
+  // D3: a typed `/shawarma plan <ticket>` (or `/<plugin>:shawarma …`) arrives here with its arguments (spike Q1).
+  on('command.run', async ($, e, next) => {
+    if (await onSkill($, e.command, e.args).catch(() => false)) await refresh($, null, lister($))
     return next(e)
   })
 
@@ -894,7 +810,7 @@ export const register: Register = (on, options) => {
       const line = lastScan.status === 'none' ? 'No scan has run since the mod loaded.'
         : more !== null ? `No row drawn: ${more}` : 'No shawarma marker in the last scan.'
       const away = hidden.otherTickets ?? []
-      return <Text dimColor>{clean(away.length === 0 ? line : `${line}\nIn other worktrees: ${away.map(one => clean(one)).join(', ')}`, true)}</Text>
+      return <Text dimColor>{clean(away.length === 0 ? line : `${line}\nOther runs: ${away.map(one => clean(one)).join(', ')}`, true)}</Text>
     }
     const row = picked ?? rows[0]!
     // N2: the others with their labels, never called live.
@@ -903,7 +819,7 @@ export const register: Register = (on, options) => {
     const away = (await read($, hiddenAtom)).otherTickets ?? []
     // B6d: each name with no line break, so a ticket cannot open a Markdown line of its own.
     const lines2 = [...(others.length === 0 ? [] : [`Other tickets: ${others.map(one => clean(one)).join(', ')}`]),
-      ...(away.length === 0 ? [] : [`In other worktrees: ${away.map(one => clean(one)).join(', ')}`])]
+      ...(away.length === 0 ? [] : [`Other runs: ${away.map(one => clean(one)).join(', ')}`])]
     const header = lines2.length === 0 ? null : clean(lines2.join('\n'), true)
     const label = labelOf(row)
     const problemLine = (problem: string) => {

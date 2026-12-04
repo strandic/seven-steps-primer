@@ -24,15 +24,16 @@ export function isStaleAt(at: number, now: number): boolean {
 export function moreText(markers: number, trees: number, others = 0): string | null {
   const parts = [
     ...(markers > 0 ? [`+${markers} more not shown`] : []),
-    ...(others > 0 ? [`${others} ${others === 1 ? 'run in another worktree' : 'runs in other worktrees'}`] : []),
+    // skills-4zmj: other sessions' runs may be in this session's own tree, so the count names no tree.
+    ...(others > 0 ? [`${others} ${others === 1 ? 'other run' : 'other runs'}`] : []),
     ...(trees > 0 ? [`${trees} ${trees === 1 ? 'worktree' : 'worktrees'} not scanned`] : []),
   ]
   return parts.length === 0 ? null : parts.join(' · ')
 }
 
 /**
- * The label a row's title carries: `other tree: ` when the row is in a claimed
- * tree that is not the current one (s6qg Q2), then `stale: `, `earlier session: `
+ * The label a row's title carries: `other tree: ` when the row is in a tree
+ * that is not the current one (s6qg Q2), then `stale: `, `earlier session: `
  * or nothing (Q5 order).
  */
 export function labelOf(row: { isStale?: boolean; isEarlier: boolean; isOtherTree?: boolean }): string {
@@ -40,7 +41,53 @@ export function labelOf(row: { isStale?: boolean; isEarlier: boolean; isOtherTre
   return `${where}${row.isStale === true ? 'stale: ' : row.isEarlier ? 'earlier session: ' : ''}`
 }
 
-/** One session's saved claims in the mod's store (s6qg Q4): the tree roots and when they were last written. */
+/**
+ * skills-4zmj: the session's ticket, and whether a marker its own calls write may set it
+ * (`isArmed`): at start, after a skill call and after a resume, until the ticket's marker is
+ * listed or the session's own write is taken. Only the ticket is stored (Q3).
+ */
+export type Own = { ticket: string | null; isArmed: boolean }
+export const NO_OWN: Own = { ticket: null, isArmed: true }
+/** skills-4zmj Q1: which other sessions' runs the band shows. */
+export type Others = 'hidden' | 'count' | 'full'
+export const othersOf = (value: unknown): Others => (value === 'count' || value === 'full' ? value : 'hidden')
+/** The store key of a session's ticket. */
+export const ownKey = (sessionId: string) => `ticket:${sessionId}`
+/** The longest marker file name, in UTF-8 bytes, that common file systems hold. */
+export const MAX_NAME_BYTES = 255
+/** Whether `active-<ticket>` fits in a file name: a longer ticket can name no marker (lane A1-a, A7-a). */
+export function fitsName(ticket: string): boolean {
+  let bytes = MARKER_PREFIX.length
+  for (const char of ticket) {
+    const cp = char.codePointAt(0) ?? 0
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+    if (bytes > MAX_NAME_BYTES) return false
+  }
+  return true
+}
+/** A stored ticket entry `{ ticket, at }`, or null when the value has another shape or a ticket no marker can name. */
+export function parseOwn(value: unknown): { ticket: string | null; at: number } | null {
+  if (value === null || typeof value !== 'object') return null
+  const { ticket, at } = value as { ticket?: unknown; at?: unknown }
+  if (!(ticket === null || (typeof ticket === 'string' && ticket !== '' && fitsName(ticket)))) return null
+  return typeof at === 'number' && Number.isFinite(at) ? { ticket, at } : null
+}
+/**
+ * skills-4zmj D2: the ticket a call of the shawarma skill names: the skill `shawarma` or
+ * `<plugin>:shawarma`, its arguments `plan <ticket> …` or `run <ticket> …`; else null.
+ */
+export function skillTicket(skill: unknown, args: unknown): string | null {
+  if (typeof skill !== 'string' || !(skill === 'shawarma' || skill.endsWith(':shawarma'))) return null
+  const named = /^(?:plan|run)\s+(\S+)/.exec(typeof args === 'string' ? args : '')
+  return named?.[1] ?? null
+}
+/** The ticket of a marker path `<tree>/.shawarma/active-<ticket>`, else null. */
+export function markerTicket(path: string): string | null {
+  const at = path.lastIndexOf('/')
+  return path.slice(0, at).endsWith('/.shawarma') ? ticketOf(path.slice(at + 1)) : null
+}
+
+/** One session's saved claims (s6qg Q4, before skills-4zmj): read only to age them out. */
 export type Claimed = { trees: string[]; at: number }
 /** Q4: a store entry untouched for this long is pruned. */
 export const CLAIM_TTL_MS = 30 * 24 * 3600 * 1000
@@ -73,7 +120,7 @@ export function parseClaimed(value: unknown): Claimed | null {
 /**
  * s6qg Q3: the absolute paths a Bash call changed, from its result's internal
  * `bashEditDiff.changedFiles`; empty when the field is absent or has another
- * shape, so a change in it only claims less.
+ * shape, so a change in it only takes fewer markers (skills-4zmj Q2).
  */
 export function changedFiles(result: unknown): string[] {
   if (result === null || typeof result !== 'object') return []

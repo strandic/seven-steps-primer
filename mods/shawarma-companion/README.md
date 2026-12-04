@@ -2,7 +2,7 @@
 
 A Claude Code mod. It shows the shawarma plans and runs that are active in your repository, one row per ticket above the prompt, and offers a pane with more detail.
 
-A mod is a plugin that changes Claude Code's own interface. This one only reads your files. It writes only to its own store: the list of worktrees each session works in (see [Which runs a session shows](#which-runs-a-session-shows)).
+A mod is a plugin that changes Claude Code's own interface. This one only reads your files. It writes only to its own store: the ticket each session works on (see [Which runs a session shows](#which-runs-a-session-shows)).
 
 ## Install
 
@@ -25,27 +25,37 @@ The mod looks in every tree of the repository the session runs in. It finds the 
 
 ## Which runs a session shows
 
-A session shows full rows only for the worktrees it works in. These are its *claimed* worktrees. The runs of every other worktree are only counted, in the last dimmed row.
+A session shows the run of its own ticket. Other sessions' runs are hidden by default; the `others` setting can count them or show them (see [Settings](#settings)).
 
-A session claims a worktree when:
+The session's ticket is the one named by its last call to the shawarma skill, `plan <ticket>` or `run <ticket>`. The mod sees two kinds of call:
 
-- its working directory is in it. A shell `cd` moves the working directory. `EnterWorktree` and `/cd` move it too.
-- its project root is in it. `EnterWorktree` and `/cd` move the project root.
-- one of its Write, Edit or NotebookEdit calls writes a file in it. A path written through a link, such as `/tmp/…` on macOS, is checked through its real path.
-- one of its Bash calls changes a file in it, as Claude Code reports it. Claude Code reports only the changes in the working tree the session is in.
-- a marker in it was written during one of the session's own Write, Edit, NotebookEdit or Bash calls, by any tool. This catches a marker a Bash command writes into another worktree. A marker another session writes at that same moment is claimed too. A call counts while it runs, however long, so a long subagent call claims a new marker it writes partway through. A call the engine abandons, or one whose end time the mod fails to read, counts on until a main turn end and 64 newer writing calls. A call that never ends keeps counting: until then, a new marker another session adds in a scanned worktree is claimed too.
+- a typed slash command, `/shawarma plan <ticket>` or `/<plugin>:shawarma plan <ticket>`, such as `/strandic:shawarma plan skills-x`;
+- a call of the `Skill` tool with the skill `shawarma` or `<plugin>:shawarma` and those arguments. This covers a start the model makes, and one an orchestrator sends into the session.
 
-The mod checks the working directory and the project root at each update and every 15 seconds while a row is shown. It checks the folders of the last 64 files the session wrote at each update, so a worktree made and written in the same turn is claimed once git lists it. Subagents' calls count, but a subagent's own working directory does not.
+The ticket is the word after `plan` or `run`, which must open the arguments. A word too long for a marker's file name, `active-<ticket>`, which holds at most 255 bytes, cannot be a marker's name: the mod treats it as naming no marker (see below). A call that names no ticket, such as `retro` or `run` alone, leaves the ticket as it was. A call from a subagent leaves it as it was too. The last call wins: a session that moves on to another ticket switches rows.
 
-Claims only grow: a worktree stays claimed for the rest of the session, even after the session moves away. A session that claims no worktree saves nothing. Each call to the session or the store gives up after 2 seconds; a call that gives up claims nothing that update. They survive `/clear`. The mod saves them in its store, keyed by the session id, so `--resume` brings them back. A saved entry not updated for 30 days is deleted. The mod looks for such entries at a session's first update that reads the session's own entry, and stops looking 2 seconds after it starts. So the first update waits at most about 6 seconds for the store: 2 for the session's own entry, 2 for the clean-up, 2 to save its claims. Every 2-second limit relies on the engine's timer; if the engine never fires it, a session or store call that never answers holds the update. A session call that gives up counts as one that failed. When the working directory cannot be read after a tool call, at a turn end or in the 15-second check, the mod forgets the one it knew and draws nothing until the working directory is read again: at the main session's next tool call or turn end, at the next 15-second check, or when a session starts. It then finds the worktrees again from the folder it reads. An update that cannot learn when the session started draws nothing too; so does a drawing with `context` on that cannot learn how full the context is. So a session that never answers holds each Write, Edit, NotebookEdit or Bash call 2 seconds before it runs. One update asks the session at most eight things, so it waits at most 16 seconds for the session, on top of its waits for git, files and the store. The mod skips an entry it cannot read, or that reads as unset (no value). Sessions usually start at different entries, so one entry that never answers does not stop every session's clean-up.
+The session shows that ticket's marker, `.shawarma/active-<ticket>`, in every tree the mod scans. When the marker is in two trees, both rows show, the current tree's first. When the marker goes, the run has ended: the band shows nothing for it, and the pane says `no longer active`.
 
-The *current* worktree is the one that holds the working directory, or else the one that holds the project root. Its rows come first. Rows from the other claimed worktrees start with `other tree: `.
+**When the argument names no marker.** An argument can name the ticket in another way, for example a link or a short id. Then the first marker the session's own calls write after the skill call, and that the mod lists, becomes its ticket. A session that never called the skill, for example a forked one (`--fork-session`), takes the first marker its own calls write in the same way. A call writes a marker when:
+
+- it is a Write, Edit or NotebookEdit call whose path is a marker in a tree the mod scans. A relative path is read against the working directory. A call that fails writes nothing.
+- it is a Bash call and Claude Code lists the marker among the files the call changed. Claude Code lists only the changes in the working tree the session is in, and version 2.1.337 listed none at all in our tests. So write the marker with the Write tool, or call the skill with the ticket's name.
+
+A marker the mod does not list is not taken: one outside the trees it scans, or one the call deleted.
+
+Once the mod has listed the marker of the session's ticket, or the session has taken a marker it wrote, later writes of other markers do not change the ticket, even after that marker goes. Only the next skill call does. A subagent's writes count as the session's own.
+
+A marker another session writes is never taken, even when it is written while one of this session's calls runs.
+
+The ticket survives `/clear`: the process keeps it. The mod saves it in its store, keyed by the session id, so `--resume` brings it back. A resumed session watches its writes again until it sees its ticket's marker: if that run has ended, the first marker it writes becomes its ticket. A skill call made before the saved entry is read wins over it. A forked session gets a new id and does not find its parent's entry. A session that never had a ticket saves nothing. Each call to the session or the store gives up after 2 seconds. A saved entry not updated for 30 days is deleted, and so are the entries version 0.3 saved. The mod looks for such entries at a session's first update that reads the session's own entry, and stops looking 2 seconds after it starts. Every 2-second limit relies on the engine's timer; if the engine never fires it, a session or store call that never answers holds the update. When the working directory cannot be read after a tool call, at a turn end or in the 15-second check, the mod forgets the one it knew and draws nothing until the working directory is read again: at the main session's next tool call or turn end, at the next 15-second check, or when a session starts. An update that cannot learn when the session started draws nothing too; so does a drawing with `context` on that cannot learn how full the context is. One update asks the session at most six things, so it waits at most 12 seconds for the session, on top of its waits for git, files and the store. The mod skips a store entry it cannot read, or that reads as unset (no value).
+
+The *current* worktree is the one that holds the working directory, or else the one that holds the project root. Its rows come first. Rows from other worktrees start with `other tree: `.
 
 ## The rows
 
-The band above the prompt shows one row per marker in a claimed worktree. The markers in the current worktree come first. The others follow, newest first. If the rows do not fit, the band scrolls.
+The band above the prompt shows one row per marker of the session's ticket. With `others` set to `full`, it also shows one row per other marker, after the session's own. In each group the markers in the current worktree come first, the others follow, newest first. If the rows do not fit, the band scrolls.
 
-The mod looks in at most 50 trees: the current worktree first, then the other claimed worktrees, then the rest. It reads and shows at most 20 markers. When there are more, a last dimmed row says so. `+<n> more not shown` counts the markers it found but did not read. `1 run in another worktree` or `<n> runs in other worktrees` counts the markers in worktrees the session has not claimed. `1 worktree not scanned` or `<k> worktrees not scanned` counts the trees it did not look in. The row shows even when no other row does.
+The mod looks in at most 50 trees: the current worktree first, then the rest. A ticket's marker in a tree past the 50th is not found. It reads and shows at most 20 markers. When there are more, a last dimmed row says so. `+<n> more not shown` counts the markers it found but did not read. With `others` set to `count`, `1 other run` or `<n> other runs` counts the other sessions' markers, in the current worktree or another. `1 worktree not scanned` or `<k> worktrees not scanned` counts the trees it did not look in. The row shows even when no other row does.
 
 A row reads:
 
@@ -78,9 +88,9 @@ The plan folder must be inside the marker's own tree: the tree root or a folder 
 
 No row runs wider than the window. The mod counts a row's width in screen cells, as the terminal draws it: a Chinese, Japanese or Korean character or an emoji takes two cells, an accent joined to a letter none. It cuts between whole characters, so an emoji is never split. Where it cannot tell how wide the terminal draws a character, it mostly counts more cells, not fewer, so the title may be cut a little early. Two kinds are counted short: an accent joined to a letter counts none even where a terminal gives it a cell, and a few rare sequences count one cell less than the terminal draws. If a row still turns out too wide, Claude Code's terminal cuts its end with `…` instead of wrapping it. The ticket follows the labels. In a window narrower than about 40 columns the labels can push the ticket out of view. The title is cut first, then the problem text, then the end of the line. Control characters and characters that could reorder the text on screen are drawn as spaces. Characters that draw nothing, such as a zero-width space or a byte-order mark, are left out, except inside a standard emoji (one of the sequences Unicode lists), a variation selector after the character it changes, and the joiners U+200C and U+200D, which shape the letters or emoji around them. Where leaving one out would join the characters on either side into one, for example two flags, a space stands in its place.
 
-The rows update after each Write, Edit, NotebookEdit or Bash call, at the end of each turn, and at session start. While a row or the more-row is shown, the mod also lists each tree's `.shawarma` folder and each shown plan folder every 15 seconds. So a marker, `plan.md` or `decisions.md` another session changes shows within 15 seconds, in the trees found at the last update. Two changes wait for this session's next tool call or turn end: a worktree added since the last update, and a marker rewritten with the same file time. The band keeps what it read from `plan.md` and `decisions.md` with each file's time. So in the band, a rewrite of either file that keeps the same file time is not seen until that time changes. The pane reads both files again each time it draws. When no row is shown, no check runs: a marker written outside the session shows at this session's next tool call or turn end. One exception: when an update fails as a whole while the check runs, the band shows nothing, and the check keeps running. The rows come back at the first check after the error clears.
+The rows update after each Write, Edit, NotebookEdit or Bash call, after each call of the shawarma skill, at the end of each turn, and at session start. While a row or the more-row is shown, the mod also lists each tree's `.shawarma` folder and each shown plan folder every 15 seconds. So a marker, `plan.md` or `decisions.md` another session changes shows within 15 seconds, in the trees found at the last update. Two changes wait for this session's next tool call or turn end: a worktree added since the last update, and a marker rewritten with the same file time. The band keeps what it read from `plan.md` and `decisions.md` with each file's time. So in the band, a rewrite of either file that keeps the same file time is not seen until that time changes. The pane reads both files again each time it draws. When no row is shown, no check runs: a marker written outside the session shows at this session's next tool call or turn end. One exception: when an update fails as a whole while the check runs, the band shows nothing, and the check keeps running. The rows come back at the first check after the error clears.
 
-The mod does not say which session wrote a marker. A row with no label is in the current worktree, and its marker was written after this session started and less than 12 hours ago.
+The mod does not say which session wrote a marker. A row of the session's own ticket may have been written by another session working on the same ticket. A row with no label is in the current worktree, and its marker was written after this session started and less than 12 hours ago.
 
 ## The pane
 
@@ -94,14 +104,14 @@ When no row is shown, the pane says the first of these that applies:
 
 - `Shawarma state could not be read.`: the last scan failed.
 - `No scan has run since the mod loaded.`
-- `No row drawn:` followed by the more-row's text, then `In other worktrees:` and their tickets when there are any.
+- `No row drawn:` followed by the more-row's text, then `Other runs:` and their tickets when `others` is `count` and there are any.
 - `No shawarma marker in the last scan.`
 
 The command `/shawarma-companion` opens the pane on the first row. The pane shows:
 
 - the title and the step, with the row's labels (`other tree:`, then `stale:` or `earlier session:`) in front when it has them;
 - the other tickets shown in the band, each with `(stale)` or `(earlier session)` when that applies;
-- `In other worktrees:` and the tickets of the worktrees the session has not claimed, at most 20, sorted;
+- with `others` set to `count`, `Other runs:` and the tickets of the other sessions' markers, at most 20, sorted;
 - the recap: section 1 of `plan.md`;
 - the decisions: the dated rows of `decisions.md`, the same lines the band counts, one per bullet as written. Headings, blank lines and other lines are left out. With no dated row, or no `decisions.md`, it reads `_None recorded._`;
 - the amendments: section 9 of `plan.md`;
@@ -116,6 +126,7 @@ If `plan.md` does not exist yet, the pane says there is no brief yet and shows o
 | `band` | on | Shows the rows above the prompt, one per active shawarma plan or run. Off: no rows. |
 | `pane` | on | Adds the `/shawarma-companion` command and makes each row open the pane when pressed. Off: no command, and the rows are not pressable. |
 | `context` | off | Adds `· ctx <p>%` to the first row: the share of the context window in use. |
+| `others` | hidden | Other sessions' runs. `hidden`: not shown. `count`: one dimmed row counts them, and the pane lists their tickets. `full`: a full row for each, after the session's own, for a session that watches every run. |
 
 ## What it leaves out
 

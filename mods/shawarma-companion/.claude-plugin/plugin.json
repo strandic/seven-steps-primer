@@ -1,12 +1,13 @@
 {
   "name": "shawarma-companion",
-  "version": "0.3.8",
+  "version": "0.4.0",
   "description": "Shows the active shawarma plans and runs above the prompt, one row each: ticket, step, decisions so far.",
   "author": { "name": "Strandic" },
   "types": "./types/index.d.ts",
   "userConfig": {
     "band": { "type": "boolean", "title": "Band", "description": "Show the plan/run row above the prompt", "default": true },
     "pane": { "type": "boolean", "title": "Pane", "description": "Offer /shawarma-companion to open the detail pane", "default": true },
-    "context": { "type": "boolean", "title": "Context", "description": "Add context-window use to the row", "default": false }
+    "context": { "type": "boolean", "title": "Context", "description": "Add context-window use to the row", "default": false },
+    "others": { "type": "string", "title": "Other runs", "description": "Other sessions' runs: hidden, a count row, or full rows", "options": ["hidden", "count", "full"], "default": "hidden" }
   }
 }
