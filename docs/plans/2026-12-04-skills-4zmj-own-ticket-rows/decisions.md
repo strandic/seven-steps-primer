@@ -20,3 +20,7 @@
 2026-12-04 | D7 RULING | -: only a listed marker is taken; a listed ticket stops the watch | reco -; owner: "Go with reco"
 2026-12-04 | D8 RULING | -: the store keeps {ticket, at}; a resumed session watches again; a skill call before the store read wins | reco -; owner: "Go with reco"
 2026-12-04 | D9 RULING | -: the name cap counts 255 UTF-8 bytes of `active-<ticket>`; args start `plan` or `run`, no leading space | reco -; owner: "Go with reco"
+2026-12-05 | W3R1 RULING | A: commit review round 1 as is (3a-F1 to F6, 3b-F1, F2, F4, F5, survivor tests); a fresh review lane on the fix commit before the gate | reco A; owner: "Go with reco"
+2026-12-05 | D9 RULING | A: the name cap is 255 UTF-16 units of `active-<ticket>` (APFS and NTFS count units; ext4's 255 bytes is stricter); args start `plan` or `run`, no leading space | reco A; reverses D9; owner: "Go with reco"
+2026-12-05 | W3D1 RULING | -: a Skill call may wait up to 2 s per stalled store or session call, as tool calls do (3b-F3) | reco -; owner: "Go with reco"
+2026-12-05 | W3D2 RULING | -: the 15 s check's settle, the isError check on Bash, and a relative path with no cwd stay unpinned (3b O28, O37, O38) | reco -; owner: "Go with reco"
