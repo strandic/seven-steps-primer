@@ -53,17 +53,14 @@ export type Others = 'hidden' | 'count' | 'full'
 export const othersOf = (value: unknown): Others => (value === 'count' || value === 'full' ? value : 'hidden')
 /** The store key of a session's ticket. */
 export const ownKey = (sessionId: string) => `ticket:${sessionId}`
-/** The longest marker file name, in UTF-8 bytes, that common file systems hold. */
-export const MAX_NAME_BYTES = 255
-/** Whether `active-<ticket>` fits in a file name: a longer ticket can name no marker (lane A1-a, A7-a). */
+/**
+ * The longest file name common file systems hold, in UTF-16 units: APFS and NTFS count 255 of them,
+ * ext4 255 bytes, which are never fewer (review round 1, 3a-F6).
+ */
+export const MAX_NAME_UNITS = 255
+/** Whether `active-<ticket>` fits in a file name on some common file system: a longer ticket can name no marker (lane A1-a, A7-a). */
 export function fitsName(ticket: string): boolean {
-  let bytes = MARKER_PREFIX.length
-  for (const char of ticket) {
-    const cp = char.codePointAt(0) ?? 0
-    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
-    if (bytes > MAX_NAME_BYTES) return false
-  }
-  return true
+  return MARKER_PREFIX.length + ticket.length <= MAX_NAME_UNITS
 }
 /** A stored ticket entry `{ ticket, at }`, or null when the value has another shape or a ticket no marker can name. */
 export function parseOwn(value: unknown): { ticket: string | null; at: number } | null {
