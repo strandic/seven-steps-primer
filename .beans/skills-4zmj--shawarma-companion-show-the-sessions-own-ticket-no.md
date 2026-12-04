@@ -62,3 +62,19 @@ Questions to the owner (in the session's tab): Q1 the setting for other runs; Q2
 unruled: Q1 other-runs setting — default A (picker: hidden · count · full, hidden by default)
 unruled: Q2 fallback's own-write test — default A (exact paths only)
 unruled: Q3 removal scope — default A (remove claims; store only the ticket)
+
+## Rulings (2026-12-04)
+
+Owner, verbatim: "Go with reco". So Q1 A, Q2 A, Q3 A, and D1–D6 as listed, all rulings (`decisions.md`).
+
+## Plan paused: ruling Q4 (2026-12-04)
+
+The attack lane ran (report: `docs/plans/2026-12-04-skills-4zmj-own-ticket-rows/reports/attack/report.md`). Six of its findings were fixed in the sketch: X1, X2, X3, A3b, A7, A1. Each fix has a test that fails on the old sketch, and the fixes are recorded as defaults D7–D9. Readings at sketch `e55e197`:
+- the suite reads `361 pass` / `0 fail`;
+- all 18 mutants are caught;
+- the base modules read `253 pass` / `108 fail`;
+- `freeze_check.py plan.md` prints `PASS`.
+
+Q4 is open. On Claude Code 2.1.337, no Bash result reported the files the call changed: lane A2 found none, and neither did the planner's interactive rerun. So a marker written by Bash is not seen. The recommendation is A: keep the path, note it in the README, and file a follow-up ticket. The ask is in the brief's §9.
+
+unruled: Q4
