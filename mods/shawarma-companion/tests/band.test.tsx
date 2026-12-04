@@ -50,12 +50,6 @@ type Git = { trees?: string[]; extra?: Record<string, string>; records?: string[
   noRepo?: boolean; inits?: unknown[]; now?: number; links?: Record<string, string>; noReal?: boolean; hangStat?: string
   /** s6qg: the project root (default: the cwd), the session id (default SESSION), the store's entries (shared with the test when given). */
   root?: string | (() => string); id?: string | (() => string); store?: Map<string, unknown>
-  /**
-   * s6qg: the trees claimed before the test, seeded as this session's stored claims. Default `'all'`: every tree the
-   * test names (git.trees, the records, each `.shawarma/` folder in the files), so a test written before s6qg still
-   * reads every tree. `[]` claims none: only the cwd, the root and writes claim.
-   */
-  claimed?: string[] | 'all'
   /** s6qg: the working directory `$.session.cwd()` answers, when it moves during the test (tool paths still resolve against `cwd`). */
   cwdNow?: () => string
   /** s6qg: what a Bash call's result carries as `bashEditDiff` (raw); default: `touch <abs>` answers `{ changedFiles: [<abs>] }`. */
@@ -127,15 +121,19 @@ function world(on0: On, files: Files, cwd = ROOT, log: string[] = [], fail: Set<
   on('session.root', () => (failing('root'), { value: pick(git.root, cwd) }))
   on('session.id', () => (failing('id'), { value: pick(git.id, SESSION) }))
   const store = git.store ?? new Map<string, unknown>()
-  const seeded = git.claimed ?? 'all'
-  const named = seeded !== 'all' ? seeded : [...new Set([
-    ...(git.trees ?? [ROOT, WT]),
-    ...(git.records ?? []).map(r => (r[0] ?? '').slice('worktree '.length)).filter(p => p.startsWith('/')),
-    ...[...files.keys()].filter(k => k.includes('/.shawarma/')).map(k => k.slice(0, k.indexOf('/.shawarma/')) || '/'),
-  ])]
-  if (named.length > 0 && !store.has(`claims:${pick(git.id, SESSION)}`)) store.set(`claims:${pick(git.id, SESSION)}`, { trees: named, at: STARTED })
-  on('store.get', (_$, e: any) => (failing('store'), fail.delete('store.get once') && (() => { throw new Error('store.get failed') })(), { value: store.get(e.key) }) as any)
-  on('store.set', (_$, e: any) => (failing('store'), store.set(e.key, JSON.parse(JSON.stringify(e.value))), { value: undefined }) as any)
+  // skills-4zmj: each key's version, as the engine keeps it: a versioned read answers it beside the value, and a
+  // conditional write lands only while the key stands at that version. A test's own Map writes do not move it.
+  const versions = new Map<string, number>()
+  on('store.get', (_$, e: any) => (failing('store'), fail.delete('store.get once') && (() => { throw new Error('store.get failed') })(),
+    e.isVersioned === true ? { value: store.get(e.key), version: versions.get(e.key) ?? 0 } : { value: store.get(e.key) }) as any)
+  on('store.set', (_$, e: any) => {
+    failing('store')
+    const now = versions.get(e.key) ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== now) return { value: { isSet: false, version: now } } as any
+    store.set(e.key, JSON.parse(JSON.stringify(e.value)))
+    versions.set(e.key, now + 1)
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: now + 1 } } as any
+  })
   on('store.delete', (_$, e: any) => (store.delete(e.key), { value: undefined }) as any)
   on('store.keys', () => ({ value: [...store.keys()] }) as any)
   on('process.run', (_$, e) => {
@@ -159,6 +157,8 @@ function world(on0: On, files: Files, cwd = ROOT, log: string[] = [], fail: Set<
   on('session.start', () => ({ cwd }) as any)
   on('turn.complete', () => ({ text: '' }))
   on('command.register', (_$, e) => { failing('register'); log.push(`command ${e.name}`); return { value: undefined } as any })
+  // skills-4zmj: a slash command the mod hears but does not serve (`/strandic:shawarma plan …`) runs beneath it.
+  on('command.run', () => ({ text: '' }) as any)
   on('ui.open', (_$, e) => { log.push(`open ${e.id}`); failing('open'); return { value: { isPlaced: true } } as any })
   on('tool.call', (_$, e: any) => {
     if (fail.has('cwd after call')) fail.add('cwd')
@@ -225,7 +225,7 @@ async function bandText($: any): Promise<string | undefined> {
   return (await ui.find({ type: 'Text' }))?.text
 }
 
-const ON = { band: true, pane: true, context: false }
+const ON = { band: true, pane: true, context: false, others: 'full' }
 const SINCE = (_n: number) => 'since 14:01'
 
 describe('band', () => {
@@ -2447,36 +2447,331 @@ describe('review round 5 (R5, mutants)', () => {
   })
 })
 
-describe('s6qg session-scoped rows', () => {
+describe('skills-4zmj: the session shows its own ticket', () => {
   const at = (tree: string, ticket: string, when = STARTED + 5): [string, File] => [`${tree}/.shawarma/active-${ticket}`, { text: `${ticket}\ntrivial\n`, mtimeMs: when }]
   const rows = async ($: any): Promise<string[]> =>
     ((await (await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND }))
       .findAll({ type: 'Text' })) as any[]).map(one => (one.text as string).replace(/ · since.*/, ''))
-  const pane = async ($: any): Promise<string | undefined> => {
-    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane',
-      requestId: 'shawarma-companion', props: {} } as any)
-    return (await ui.find({ type: 'Text' }))?.text
+  const paneText = async ($: any): Promise<string | undefined> => {
+    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
+    return (await ui.find({ type: 'Markdown' }))?.props.text ?? (await ui.find({ type: 'Text' }))?.text
   }
   const two = () => new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1')])
+  const HIDE = { band: true, pane: true, context: false, others: 'hidden' }
+  const COUNT = { ...HIDE, others: 'count' }
+  const FULL = { ...HIDE, others: 'full' }
+  const skill = ($: any, args: string, extra: Record<string, unknown> = {}) =>
+    $.tool.call({ tool: 'Skill', skill: 'strandic:shawarma', args, ...extra } as any)
+  const typed = ($: any, args: string, command = 'strandic:shawarma') => $.command.run({ command, args } as any)
+  const turnEnd = ($: any) => $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+  const DAY = 24 * 3600 * 1000
 
-  test('S1 Q1 an unclaimed tree\'s run folds into the more-row; the current tree\'s run is drawn', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
+  test('T1 D3 a typed /strandic:shawarma plan <ticket>: that ticket\'s row only, in whatever tree holds it', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await typed($, 'plan wt-1 — and more words')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
   })
 
-  test('S2 Q1 only unclaimed runs: the more-row alone, and the pane says so', { options: ON }, async ($, on) => {
-    world(on, new Map([at(WT, 'wt-1'), at(WT, 'wt-2')]), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['2 runs in other worktrees'])
-    expect(await pane($)).toBe('No row drawn: 2 runs in other worktrees\nIn other worktrees: wt-1, wt-2')
+  test('T2 D3 a Skill tool call run <ticket> (model or orchestrator): that ticket\'s row only', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'run wt-1')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
   })
 
-  test('S3 Q1 a cd into a worktree claims it; claims only grow: back in main, its run stays, labelled (Q2)', { options: ON }, async ($, on) => {
+  test('T3 D2 a skill named shawarma with no plugin prefix counts too', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await typed($, 'run wt-1', 'shawarma')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T4 D1 a subagent\'s Skill call sets nothing', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'plan wt-1', { agentId: 'a1' })
+    await bash($, 'true')
+    expect(await rows($)).toEqual([])
+  })
+
+  test('T5 the last call wins: the session moves to another ticket and switches rows', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'plan wt-1')
+    await typed($, 'run main-1')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+  })
+
+  for (const args of ['retro', 'run', '', 'plan', 'review wt-1', '  ', 'retro then plan wt-2', '--plan main-1', ' plan main-1', '\nplan main-1', 'Plan main-1', 'planmain-1']) {
+    test(`T6 D2 a call whose arguments name no ticket (${JSON.stringify(args)}) leaves the ticket unchanged`, { options: HIDE }, async ($, on) => {
+      world(on, two())
+      await skill($, 'plan wt-1')
+      await skill($, args)
+      await typed($, args)
+      expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+    })
+  }
+
+  for (const name of ['strandic:shawarma-companion', 'shawarmas', 'other:plan', 'shawarma-x']) {
+    test(`T7 D2 another skill or command (${name}) with plan <ticket> sets nothing`, { options: HIDE }, async ($, on) => {
+      world(on, two())
+      await $.tool.call({ tool: 'Skill', skill: name, args: 'plan wt-1' } as any)
+      await bash($, 'true')
+      expect(await rows($)).toEqual([])
+    })
+  }
+
+  test('T8 ticket step 2 the marker goes: the band shows nothing, the pane says no longer active', { options: HIDE }, async ($, on) => {
+    // The skill's `.shawarma/.gitignore` stays in the folder, so it still lists.
+    world(on, new Map([...two(), [`${WT}/.shawarma/.gitignore`, { text: '*\n', mtimeMs: 1 }] as [string, File]]))
+    await skill($, 'run wt-1')
+    await $.command.run({ command: 'shawarma-companion', args: '' } as any)
+    await bash($, `rm ${WT}/.shawarma/active-wt-1`)
+    expect(await rows($)).toEqual([])
+    expect(await paneText($)).toBe('wt-1: no longer active')
+  })
+
+  test('T9 rule 1 of the ticket: another session\'s marker in this session\'s own tree is hidden; its own write shows', { options: HIDE }, async ($, on) => {
+    world(on, new Map([at(ROOT, 'other-1', STARTED + 6)]))
+    await bash($, 'true')
+    expect(await rows($)).toEqual([])
+    await write($, `${ROOT}/.shawarma/active-mine-1`, 'mine-1\ntrivial\n')
+    expect(await rows($)).toEqual(['mine-1 · trivial'])
+  })
+
+  test('T10 rule 2 of the ticket: a marker another tree gets during this session\'s Bash call (no changed files) is not taken', { options: HIDE }, async ($, on) => {
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]))
+    await bash($, `mark ${WT} wt-7`)
+    expect(await rows($)).toEqual([])
+  })
+
+  test('T11 Q2 a Bash call whose changed files name a marker: the session takes it', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${WT}/.shawarma/active-wt-1`] } })
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T12 Q2 a changed file spelled with .. and //: folded before it is read as a marker', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${ROOT}/x/..//.worktrees/w/.shawarma/active-wt-1`] } })
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  for (const [name, diff] of [['absent', undefined], ['null', null], ['a string', 'x'], ['changedFiles not a list', { changedFiles: `${WT}/.shawarma/active-wt-1` }],
+    ['relative paths', { changedFiles: ['.worktrees/w/.shawarma/active-wt-1'] }], ['non-strings', { changedFiles: [1, null, { p: WT }] }]] as const) {
+    test(`T13 Q2 a Bash result whose changed-files field is ${name}: nothing taken`, { options: HIDE }, async ($, on) => {
+      world(on, two(), ROOT, [], new Set(), { bashDiff: diff })
+      await bash($, 'true')
+      expect(await rows($)).toEqual([])
+    })
+  }
+
+  test('T14 Q2 a NotebookEdit or a relative Write of a marker path: taken; a Write that fails: not', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await write($, '.shawarma/active-x-1', 'x-1\ntrivial\n#fail')
+    expect(await rows($)).toEqual([])
+    await write($, '.worktrees/w/.shawarma/active-wt-1', 'wt-1\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T15 Q2 a Write of a file that is not a marker takes nothing', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await write($, `${WT}/.shawarma/notes`, 'x')
+    await write($, `${WT}/active-wt-1`, 'x')
+    await write($, `${WT}/.shawarma/active-`, 'x')
+    expect(await rows($)).toEqual([])
+  })
+
+  test('T16 ticket step 3 an argument naming no marker: the first marker the session writes after the call is taken', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'plan https://tracker/x/42')
+    expect(await rows($)).toEqual([])
+    await write($, `${WT}/.shawarma/active-wt-2`, 'wt-2\ntrivial\n')
+    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-2 · trivial'])
+  })
+
+  test('T17 ticket step 3 an argument naming a listed marker: a later write of another marker does not move the session', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'run wt-1')
+    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T18 ticket step 3 a fresh plan: the ticket\'s own marker, written after the call, is the row; later writes elsewhere do not move it', { options: HIDE }, async ($, on) => {
+    world(on, new Map())
+    await skill($, 'plan new-1')
+    await write($, `${WT}/.shawarma/active-new-1`, 'new-1\ntrivial\n')
+    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: new-1 · trivial'])
+  })
+
+  test('T19 D4 the ticket\'s marker in two trees: both rows, the current tree first', { options: HIDE }, async ($, on) => {
+    world(on, new Map([at(ROOT, 'x-1', STARTED + 6), at(WT, 'x-1', STARTED + 9), at(WT, 'wt-1')]))
+    await skill($, 'run x-1')
+    expect(await rows($)).toEqual(['x-1 · trivial', 'other tree: x-1 · trivial'])
+  })
+
+  test('T20 Q1 others count: the other runs counted in one dimmed row, in this tree or another; the pane lists them', { options: COUNT }, async ($, on) => {
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(ROOT, 'main-2', STARTED + 7), at(WT, 'wt-1')]))
+    await skill($, 'run main-1')
+    expect(await rows($)).toEqual(['main-1 · trivial', '2 other runs'])
+    expect(await paneText($)).toBe('**main-1** · trivial\n\nOther runs: main-2, wt-1\n\nTrivial run: no brief.')
+  })
+
+  test('T21 Q1 others count, no ticket: the count row alone, and the pane says so', { options: COUNT }, async ($, on) => {
+    world(on, new Map([at(WT, 'wt-1'), at(WT, 'wt-2')]))
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['2 other runs'])
+    expect(await paneText($)).toBe('No row drawn: 2 other runs\nOther runs: wt-1, wt-2')
+  })
+
+  test('T22 Q1 others count: a ticket name holding a line break is drawn on one line in the pane', { options: COUNT }, async ($, on) => {
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), [`${WT}/.shawarma/active-x\n### Fake`, { text: 'x\ntrivial\n', mtimeMs: STARTED + 5 }]]))
+    await skill($, 'run main-1')
+    expect(await paneText($)).toBe('**main-1** · trivial\n\nOther runs: x ### Fake\n\nTrivial run: no brief.')
+  })
+
+  test('T23 Q1 others full: every run a full row, the session\'s own first', { options: FULL }, async ($, on) => {
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(ROOT, 'main-2', STARTED + 7), at(WT, 'wt-1')]))
+    await skill($, 'run wt-1')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial', 'main-2 · trivial', 'main-1 · trivial'])
+  })
+
+  test('T24 Q1 no setting given: the manifest default hides the other runs', async ($, on) => {
+    world(on, two())
+    await skill($, 'run main-1')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+  })
+
+  test('T25 Q1 others hidden, no ticket: nothing drawn, and the 15 s check does not run', { options: HIDE }, async ($, on) => {
+    const log: string[] = []
+    const clock = world(on, two(), ROOT, log)
+    await bash($, 'true')
+    expect(await rows($)).toEqual([])
+    const n0 = log.length
+    await clock.advance(15_000)
+    expect(log.slice(n0)).toEqual([])
+  })
+
+  test('T26 Q1 others count: a run appearing in another tree while idle is counted within 15 s', { options: COUNT }, async ($, on) => {
+    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+    const clock = world(on, files)
+    await skill($, 'run main-1')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+    files.set(...at(WT, 'wt-9', STARTED + 60_000))
+    await clock.advance(15_000)
+    expect(await rows($)).toEqual(['main-1 · trivial', '1 other run'])
+  })
+
+  test('T27 Q3 the ticket is saved under the session id; an unchanged ticket writes nothing', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    world(on, two(), ROOT, [], new Set(), { store })
+    await skill($, 'run wt-1')
+    expect(store.get(`ticket:${SESSION}`)).toEqual({ ticket: 'wt-1', at: STARTED + 120_000 })
+    await bash($, 'true')
+    store.set(`ticket:${SESSION}`, { ticket: 'wt-1', at: 7 })
+    await bash($, 'true')
+    expect((store.get(`ticket:${SESSION}`) as any).at).toBe(7)
+  })
+
+  test('T28 Q3 a session that never had a ticket writes no store entry', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    world(on, two(), ROOT, [], new Set(), { store })
+    await bash($, 'true')
+    await turnEnd($)
+    expect([...store.keys()]).toEqual([])
+  })
+
+  test('T29 Q3 a resumed session (a stored ticket for its id) draws its run at once', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'wt-1', at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(), { store })
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T30 Q3 a fork (a new id; the parent\'s entry under another id): no row until its own marker write', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([['ticket:parent', { ticket: 'wt-1', at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(), { store, id: 'fork' })
+    await bash($, 'true')
+    expect(await rows($)).toEqual([])
+    await $.tool.call({ tool: 'Edit', file_path: `${WT}/.shawarma/active-wt-1`, old_string: 'trivial', new_string: 'trivial' } as any)
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T31 D5 /clear: a new session id keeps the ticket and saves it under the new id', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    let id = 'before'
+    world(on, two(), ROOT, [], new Set(), { store, id: () => id })
+    await skill($, 'run wt-1')
+    id = 'after'
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+    expect((store.get('ticket:after') as any)?.ticket).toBe('wt-1')
+  })
+
+  test('T32 D5 session state emptied (a /clear that wipes it): the ticket kept in the process still draws the run', { options: HIDE }, async ($, on) => {
+    let isWiped = false
+    world(on, two())
+    on('state.get', ($s: any, e: any, next: any) => (isWiped && e.key === 'own' ? { value: { value: undefined, version: 0 } } : next(e)))
+    await skill($, 'run wt-1')
+    isWiped = true
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T33 Q3 a failed read of the stored ticket: nothing overwritten, read again next refresh', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'wt-1', at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(['store.get once']), { store })
+    await write($, `${ROOT}/.shawarma/active-main-1`, 'main-1\ntrivial\n')
+    expect((store.get(`ticket:${SESSION}`) as any).ticket).toBe('wt-1')
+    await bash($, 'true')
+    expect((store.get(`ticket:${SESSION}`) as any).ticket).toBe('main-1')
+  })
+
+  test('T34 Q3 a store that fails: the rows are still drawn', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(['store']))
+    await skill($, 'run wt-1')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T35 Q3 prune: ticket and 0.3.x claims entries untouched for 30 days, dated ahead, or malformed are deleted; young and foreign kept', { options: HIDE }, async ($, on) => {
+    const now = STARTED + 120_000
+    const store = new Map<string, unknown>([
+      ['claims:old', { trees: [ROOT], at: now - 31 * DAY }], ['claims:young', { trees: [ROOT], at: now - 29 * DAY }],
+      ['claims:bad', { trees: 'x', at: 1 }], ['claims:ahead', { trees: [ROOT], at: now + 31 * DAY }],
+      ['ticket:old', { ticket: 'a', at: now - 31 * DAY }], ['ticket:young', { ticket: null, at: now - 29 * DAY }],
+      ['ticket:bad', { ticket: 3, at: now }], ['ticket:ahead', { ticket: 'a', at: now + 31 * DAY }],
+      ['ticket:long', { ticket: 'h'.repeat(300), at: now }],
+      ['other', { at: 0 }]])
+    world(on, two(), ROOT, [], new Set(), { store })
+    await skill($, 'run wt-1')
+    expect([...store.keys()].sort()).toEqual(['claims:young', 'other', 'ticket:sess-1', 'ticket:young'])
+  })
+
+  test('T36 lane B7a git spells the roots through a link; the cwd is real: its tree is current', { options: FULL }, async ($, on) => {
+    const L = '/lnk'
+    world(on, new Map([at(L, 'main-1', STARTED + 6), at(`${L}/.worktrees/w`, 'wt-1')]), WT, [], new Set(),
+      { trees: [L, `${L}/.worktrees/w`], links: { [L]: ROOT } })
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
+  })
+
+  test('T37 lane B7f no main cwd yet, a subagent\'s call reading WT: WT is not current', { options: FULL }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { cwdNow: () => WT })
+    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
+    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+  })
+
+  test('T38 lane A9g a subagent\'s call reading its own cwd: the current tree stays the main session\'s', { options: FULL }, async ($, on) => {
     let now = ROOT
-    world(on, two(), ROOT, [], new Set(), { claimed: [], cwdNow: () => now })
+    world(on, two(), ROOT, [], new Set(), { cwdNow: () => now })
     await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
+    now = WT
+    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
+    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+  })
+
+  test('T39 a cd into a worktree makes it current; back in main, main is current again', { options: FULL }, async ($, on) => {
+    let now = ROOT
+    world(on, two(), ROOT, [], new Set(), { cwdNow: () => now })
+    await bash($, 'true')
     now = `${WT}/src`
     await bash($, 'true')
     expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
@@ -2485,370 +2780,162 @@ describe('s6qg session-scoped rows', () => {
     expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
   })
 
-  test('S4 Q1 the project root\'s tree is claimed (EnterWorktree, /cd); the cwd\'s tree is current (Q2)', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [], root: WT })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S5 Q2 a cwd in no tree: the project root\'s tree is current', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [ROOT], root: WT, cwdNow: () => '/elsewhere', worktree: { exitCode: 0, stdout: render(recordsOf([ROOT, WT]), true) } })
+  test('T40 a cwd in no tree: the project root\'s tree is current', { options: FULL }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { root: WT, cwdNow: () => '/elsewhere', worktree: { exitCode: 0, stdout: render(recordsOf([ROOT, WT]), true) } })
     await bash($, 'true')
     expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
   })
 
-  test('S6 Q3 a Write anywhere in a worktree claims it', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
-    await write($, `${WT}/src/a.ts`, 'x')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S7 Q3 a NotebookEdit claims its notebook_path\'s tree; a relative Write path resolves against the cwd', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(`${ROOT}/.worktrees/v`, 'v-1')]), ROOT, [], new Set(),
-      { claimed: [], trees: [ROOT, WT, `${ROOT}/.worktrees/v`] })
-    await $.tool.call({ tool: 'NotebookEdit', notebook_path: `${WT}/n.ipynb`, new_source: 'x' } as any)
-    await write($, '.worktrees/v/b.ts', 'x')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: v-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S8 Q3 a Bash call claims the trees of its changed files', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
-    await bash($, `touch ${WT}/src/a.ts`)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  for (const [name, diff] of [['absent', undefined], ['null', null], ['a string', 'x'], ['changedFiles not a list', { changedFiles: `${WT}/a` }],
-    ['relative paths', { changedFiles: ['.worktrees/w/a'] }], ['non-strings', { changedFiles: [1, null, { p: WT }] }]] as const) {
-    test(`S9 Q3 a Bash result whose changed-files field is ${name}: no claim`, { options: ON }, async ($, on) => {
-      world(on, two(), ROOT, [], new Set(), { claimed: [], bashDiff: diff })
-      await bash($, 'true')
-      expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-    })
-  }
-
-  test('S10 Q4 claims are saved under the session id; an unchanged claim writes nothing', { options: ON }, async ($, on) => {
-    const store = new Map<string, unknown>()
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
-    await write($, `${WT}/a`, 'x')
-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, WT])
-    expect((store.get(`claims:${SESSION}`) as any)?.at).toBe(STARTED + 120_000)
-    store.set(`claims:${SESSION}`, { ...(store.get(`claims:${SESSION}`) as any), at: 7 })
-    await bash($, 'true')
-    expect((store.get(`claims:${SESSION}`) as any).at).toBe(7)
-  })
-
-  test('S11 Q4 a resumed session (stored claims for its id) draws its worktree run at once', { options: ON }, async ($, on) => {
-    const store = new Map<string, unknown>([[`claims:${SESSION}`, { trees: [WT], at: STARTED }]])
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S12 Q4 /clear: a new session id keeps the claims and saves them under the new id', { options: ON }, async ($, on) => {
-    const store = new Map<string, unknown>()
-    let id = 'before'
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store, id: () => id })
-    await write($, `${WT}/a`, 'x')
-    id = 'after'
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-    expect((store.get('claims:after') as any)?.trees?.slice().sort()).toEqual([ROOT, WT])
-  })
-
-  test('S13 Q4 store entries untouched for 30 days are pruned, newer and foreign keys kept, a malformed claims entry dropped', { options: ON }, async ($, on) => {
-    const now = STARTED + 120_000
-    const day = 24 * 3600 * 1000
-    const store = new Map<string, unknown>([
-      ['claims:old', { trees: [ROOT], at: now - 31 * day }], ['claims:young', { trees: [ROOT], at: now - 29 * day }],
-      ['claims:bad', { trees: 'x', at: 1 }], ['other', { at: 0 }]])
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
-    await bash($, 'true')
-    expect([...store.keys()].sort()).toEqual(['claims:sess-1', 'claims:young', 'other'])
-  })
-
-  test('S14 Q4 a store that fails: the rows are still drawn from the cwd\'s claim', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(['store']), { claimed: [] })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S15 Q1 a failing project-root call claims from the cwd alone', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(['root']), { claimed: [] })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S16 Q1 a run appearing in an unclaimed tree while idle: the more-row counts it within 15 s', { options: ON }, async ($, on) => {
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial'])
-    files.set(...at(WT, 'wt-9', STARTED + 60_000))
-    await clock.advance(15_000)
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S17 S1 a Write spelled through a link claims the real tree, with one real-path stat', { options: ON }, async ($, on) => {
+  test('T41 a cwd and root in no tree (no repository): no real-path stat for them', { options: HIDE }, async ($, on) => {
     const log: string[] = []
-    world(on, two(), ROOT, log, new Set(), { claimed: [], links: { '/lnk': ROOT } })
-    const n0 = log.length
-    await write($, '/lnk/.worktrees/w/src/a.ts', 'x')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-    expect(log.slice(n0).filter(line => line === 'stat /lnk/.worktrees/w/src resolve')).toHaveLength(1)
-  })
-
-  test('S18 S1 a Bash call changing 30 files in 30 folders outside every tree: at most 8 real-path stats, no claim', { options: ON }, async ($, on) => {
-    const log: string[] = []
-    const changed = Array.from({ length: 30 }, (_, i) => `/scratch/d${i}/f`)
-    world(on, two(), ROOT, log, new Set(), { claimed: [], bashDiff: { changedFiles: changed } })
-    const n0 = log.length
-    await bash($, 'true')
-    expect(log.slice(n0).filter(line => line.startsWith('stat /scratch/'))).toHaveLength(8)
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S19 S1 a cwd and root in no tree (no repository): no real-path stat for them', { options: ON }, async ($, on) => {
-    const log: string[] = []
-    world(on, new Map(), '/plain', log, new Set(), { claimed: [], noRepo: true, worktree: 'reject', revparse: 'reject' })
+    world(on, new Map(), '/plain', log, new Set(), { noRepo: true, worktree: 'reject', revparse: 'reject' })
     await bash($, 'true')
     const n0 = log.length
     await bash($, 'true')
     expect(log.slice(n0).filter(line => line.startsWith('stat /') && line.endsWith(' resolve'))).toEqual([])
   })
 
-  test('S20 Q1 a steady unclaimed run: the 15 s check lists and reads nothing more (no refresh)', { options: ON }, async ($, on) => {
+  test('T42 others count: a steady other run: the 15 s check lists and reads nothing more (no refresh)', { options: COUNT }, async ($, on) => {
     const log: string[] = []
-    const clock = world(on, two(), ROOT, log, new Set(), { claimed: [] })
-    await bash($, 'true')
+    const clock = world(on, two(), ROOT, log)
+    await skill($, 'run main-1')
     const n0 = log.length
     await clock.advance(15_000)
     expect(log.slice(n0).filter(line => line.startsWith('read '))).toEqual([])
   })
 
-  test('S21 Q4 session state emptied (a /clear that wipes it): the claims kept in the process still draw the run', { options: ON }, async ($, on) => {
-    let isWiped = false
-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
-    on('state.get', ($s: any, e: any, next: any) => (isWiped && e.key === 'claims' ? { value: { value: undefined, version: 0 } } : next(e)))
-    await write($, `${WT}/a`, 'x')
-    isWiped = true
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  const turnEnd = ($: any) => $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-
-  test('S22 lane A9a a worktree made in the turn, then its marker written: claimed once git lists it, at the turn end', { options: ON }, async ($, on) => {
-    const NEW = `${ROOT}/.worktrees/n`
-    const trees = [ROOT, WT]
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    world(on, files, ROOT, [], new Set(), { claimed: [], trees })
-    await bash($, 'true')
-    trees.push(NEW)
-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
-    await turnEnd($)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
-  })
-
-  test('S23 D1 a marker another tree gets during this session\'s Bash call (no changed-files list): claimed', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    await bash($, `mark ${WT} wt-7`)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
-  })
-
-  test('S24 lane A9c a failed read of the stored claims: nothing overwritten, read again next refresh', { options: ON }, async ($, on) => {
-    const store = new Map<string, unknown>([[`claims:${SESSION}`, { trees: [WT], at: STARTED }]])
-    world(on, two(), ROOT, [], new Set(['store.get once']), { claimed: [], store })
-    await bash($, 'true')
-    expect((store.get(`claims:${SESSION}`) as any).trees).toEqual([WT])
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-    expect((store.get(`claims:${SESSION}`) as any).trees.slice().sort()).toEqual([ROOT, WT])
-  })
-
-  test('S25 lane A9e two writes at once into two worktrees: both claimed', { options: ON }, async ($, on) => {
-    const V = `${ROOT}/.worktrees/v`
-    const store = new Map<string, unknown>()
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [], trees: [ROOT, WT, V], store })
-    await Promise.all([write($, `${WT}/a`, 'x'), write($, `${V}/b`, 'x')])
-    await bash($, 'true')
-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
-  })
-
-  test('S26 lane A9i a /cd with no tool call: the 15 s check claims the new root', { options: ON }, async ($, on) => {
-    let root = ROOT
-    const clock = world(on, two(), ROOT, [], new Set(), { claimed: [], root: () => root })
-    await bash($, 'true')
-    root = WT
-    await clock.advance(15_000)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S27 lane A9g a subagent\'s call reading its own cwd: the current tree stays the main session\'s', { options: ON }, async ($, on) => {
-    let now = ROOT
-    world(on, two(), ROOT, [], new Set(), { claimed: [WT], cwdNow: () => now })
-    await bash($, 'true')
-    now = WT
-    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S28 lane finding 5 a changed file spelled with .. and //: folded before placing', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [], bashDiff: { changedFiles: [`${ROOT}/x/..//.worktrees/w/a`] } })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
-  })
-
-  test('S29 Q4 followed: claims one session wrote are read by the next start under that id (a resume)', { options: ON }, async ($, on) => {
-    const store = new Map<string, unknown>()
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
-    await write($, `${WT}/a`, 'x')
-    const saved = JSON.parse(JSON.stringify(store.get(`claims:${SESSION}`) ?? null))
-    expect(saved?.trees?.slice().sort()).toEqual([ROOT, WT])
-    expect(saved?.at).toBe(STARTED + 120_000)
-  })
-
-  test('S30 Q4 prune: at most 100 other keys examined per id; an entry dated past now + 30 days deleted', { options: ON }, async ($, on) => {
-    const now = STARTED + 120_000
-    const day = 24 * 3600 * 1000
-    // skills-bnbu Q2: the pass starts at pruneStart('sess-1', 151) = 6; the future entry sits at 50, inside it from 0 or 6.
-    const store = new Map<string, unknown>()
-    for (let i = 0; i < 150; i++) {
-      if (i === 50) store.set('claims:future', { trees: [ROOT], at: now + 31 * day })
-      store.set(`claims:old-${String(i).padStart(3, '0')}`, { trees: [ROOT], at: now - 31 * day })
-    }
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
-    await bash($, 'true')
-    expect(store.has('claims:future')).toBe(false)
-    expect([...store.keys()].filter(key => key.startsWith('claims:old-'))).toHaveLength(51)
-  })
-
-  test('S31 ticket item 5 the pane lists the tickets in other worktrees under a drawn row', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-2'), at(WT, 'wt-1')]), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
-    expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('**main-1** · trivial\n\nIn other worktrees: wt-1, wt-2\n\nTrivial run: no brief.')
-  })
-
-  test('S32 lane A9h a turn end racing a subagent\'s Write into another tree: both trees claimed', { options: ON }, async ($, on) => {
-    const store = new Map<string, unknown>()
-    const V = `${ROOT}/.worktrees/v`
-    let now = ROOT
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(),
-      { claimed: [], trees: [ROOT, WT, V], store, cwdNow: () => now })
-    await bash($, 'true')
-    now = WT
-    await Promise.all([$.tool.call({ tool: 'Write', file_path: `${V}/b`, content: 'x', agentId: 'ag' } as any), turnEnd($)])
-    now = ROOT
-    await bash($, 'true')
-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
-  })
-
-  test('S33 lane B7a git spells the roots through a link; the cwd is real: its tree is claimed and current', { options: ON }, async ($, on) => {
-    const L = '/lnk'
-    world(on, new Map([at(L, 'main-1', STARTED + 6), at(`${L}/.worktrees/w`, 'wt-1')]), WT, [], new Set(),
-      { claimed: [], trees: [L, `${L}/.worktrees/w`], links: { [L]: ROOT } })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['wt-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S34 lane B4a2 a worktree made in the turn, its marker written, then 70 writes elsewhere: claimed at the turn end', { options: ON }, async ($, on) => {
-    const NEW = `${ROOT}/.worktrees/n`
-    const trees = [ROOT, WT]
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], trees })
-    await bash($, 'true')
-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1, agentId: 'a1' } as any)
-    for (let i = 0; i < 70; i++) await write($, `${ROOT}/src/d${i}/f.ts`, 'x')
-    trees.push(NEW)
-    await turnEnd($)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
-  })
-
-  test('S35 lane B2e a marker dated 1.5 s before the call (file times in whole seconds): claimed', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    await bash($, `mark ${WT} wt-7 -1500`)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
-  })
-
-  test('S36 D1 a marker dated 2.5 s after the call: not claimed by the window', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    await bash($, `mark ${WT} wt-7 2500`)
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S37 lane B7f no main cwd yet, a subagent\'s call reading WT: WT is not current and not claimed by that cwd', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(), { claimed: [], cwdNow: () => WT })
-    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S38 lane B6d a ticket name holding a line break: the pane draws it on one line', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), [`${WT}/.shawarma/active-x\n### Fake`, { text: 'x\ntrivial\n', mtimeMs: STARTED + 5 }]]),
-      ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
-    expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('**main-1** · trivial\n\nIn other worktrees: x ### Fake\n\nTrivial run: no brief.')
-  })
-
-  test('S39 Q4 prune: one entry dated more than 30 days ahead, among few keys, is deleted', { options: ON }, async ($, on) => {
-    const day = 24 * 3600 * 1000
-    const store = new Map<string, unknown>([['claims:young', { trees: [ROOT], at: STARTED }],
-      ['claims:future', { trees: [ROOT], at: STARTED + 120_000 + 31 * day }]])
-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
-    await bash($, 'true')
-    expect([...store.keys()].sort()).toEqual(['claims:sess-1', 'claims:young'])
-  })
-
-  test('S40 lane A9b a worktree git cannot list at the turn end: its folder carries over and is claimed next turn', { options: ON }, async ($, on) => {
-    const NEW = `${ROOT}/.worktrees/n`
-    const trees = [ROOT, WT]
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], trees })
-    await bash($, 'true')
-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
-    await turnEnd($)
-    trees.push(NEW)
-    await turnEnd($)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
-  })
-
-  test('S41 lane B7a git through a link, cwd in WT and root in main (both real): WT is current', { options: ON }, async ($, on) => {
-    const L = '/lnk'
-    world(on, new Map([at(L, 'main-1', STARTED + 6), at(`${L}/.worktrees/w`, 'wt-1')]), WT, [], new Set(),
-      { claimed: [], trees: [L, `${L}/.worktrees/w`], links: { [L]: ROOT }, root: ROOT })
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
-  })
-
-  test('S42 lane C3 another session rewrites its existing marker during this session\'s call: not claimed', { options: ON }, async ($, on) => {
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-7', STARTED + 5)]), ROOT, [], new Set(), { claimed: [] })
-    await bash($, 'true')
-    await bash($, `mark ${WT} wt-7`)
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('S43 lane C6b3 git fails at the turn end: the turn\'s folders are kept and claim the worktree next turn', { options: ON }, async ($, on) => {
-    const NEW = '/elsewhere/n'
-    const trees = [ROOT, WT]
-    const git: any = { claimed: [], trees }
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), git)
-    await bash($, 'true')
-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
-    for (let i = 0; i < 70; i++) await write($, `${ROOT}/src/d${i}/f.ts`, 'x')
-    trees.push(NEW)
-    git.worktree = 'reject'
-    await turnEnd($)
-    delete git.worktree
-    await turnEnd($)
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
-  })
-
-  test('S44 lane C5d no main cwd, a subagent\'s call while the root call fails: the rows are still drawn', { options: ON }, async ($, on) => {
-    world(on, two(), ROOT, [], new Set(['root']), { claimed: [] })
+  test('T43 lane C5d no main cwd, a subagent\'s call while the root call fails: the rows are still drawn', { options: FULL }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(['root']))
     await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
     expect((await rows($)).length).toBeGreaterThan(0)
+  })
+
+  test('T45 Q1 an unset or unknown others value reads as hidden', () => {
+    expect([model.othersOf(undefined), model.othersOf('bogus'), model.othersOf(''), model.othersOf('count'), model.othersOf('full')])
+      .toEqual(['hidden', 'hidden', 'hidden', 'count', 'full'])
+  })
+
+  for (const [name, call] of [['main', {}], ['subagent', { agentId: 'a1' }]] as const) {
+    test(`T46 README one update asks the session at most six things (${name} call, cwd and root in no tree)`, { options: HIDE }, async ($, on) => {
+      const asked: string[] = []
+      const count = (key: string) => () => { asked.push(key); return undefined }
+      world(on, two(), ROOT, [], new Set(), { cwdNow: () => '/elsewhere', root: '/nowhere',
+        hold: { 'session.cwd': count('cwd'), 'session.root': count('root'), 'session.id': count('id'), 'session.usage': count('usage') } })
+      await skill($, 'run main-1')
+      asked.splice(0)
+      await $.tool.call({ tool: 'Bash', command: 'true', ...call } as any)
+      expect(asked.length <= 6 ? 'within' : asked.join(',')).toBe('within')
+    })
+  }
+
+  test('T47 Q3 a store write given up on that lands after a newer one does not replace it', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    let land: (() => void) | null = null
+    let sets = 0
+    const clock = world(on, two(), ROOT, [], new Set(), { store,
+      hold: { 'store.set': () => (sets++ === 0 ? new Promise<undefined>(resolve => { land = () => resolve(undefined) }) : undefined) } })
+    const first = skill($, 'run wt-1')
+    for (let i = 0; i < 4 && sets === 0; i++) await clock.advance(0)
+    await clock.advance(2_500)
+    await first
+    await skill($, 'run main-1')
+    expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('main-1')
+    land!()
+    await clock.advance(0)
+    await bash($, 'true')
+    expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('main-1')
+  })
+
+  test('T48 an argument too long to name a marker file: no ticket stored, the next own marker write is taken', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    world(on, two(), ROOT, [], new Set(), { store })
+    await skill($, 'run main-1')
+    await skill($, `plan ${'x'.repeat(256)}`)
+    expect(store.get(`ticket:${SESSION}`)).toEqual({ ticket: null, at: STARTED + 120_000 })
+    expect(await rows($)).toEqual([])
+    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T49 lane A3b a marker path outside every scanned tree is not taken; the session still takes its own later', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await $.tool.call({ tool: 'Write', file_path: '/scratch/fx/.shawarma/active-fixture', content: 'fixture\ntrivial\n', agentId: 'a1' } as any)
+    expect(await rows($)).toEqual([])
+    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T50 lane X3 a Bash call that deletes a marker does not take it', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${WT}/.shawarma/active-old-1`], deletedFiles: [`${WT}/.shawarma/active-old-1`] } })
+    await skill($, 'plan https://tracker/x/1')
+    await bash($, `rm ${WT}/.shawarma/active-old-1`)
+    await write($, `${WT}/.shawarma/active-new-1`, 'new-1\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: new-1 · trivial'])
+  })
+
+  test('T51 lane X1 once the ticket\'s marker was listed, its run ending and a later write of another marker do not move the session', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'run wt-1')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+    await bash($, `rm ${WT}/.shawarma/active-wt-1`)
+    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
+    expect(await rows($)).toEqual([])
+  })
+
+  test('T52 lane X2 a stored ticket never overrides a skill call made before the first store read', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'wt-1', isArmed: false, at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(), { store })
+    await skill($, `plan ${'y'.repeat(300)}`)
+    expect(await rows($)).toEqual([])
+    await write($, `${ROOT}/.shawarma/active-main-1`, 'main-1\ntrivial\n')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+  })
+
+  test('T53 lane A7 a stored ticket no marker can name (300 characters) is ignored; the session takes its own write', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'h'.repeat(300), isArmed: false, at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(), { store })
+    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T54 lane A1-a a ticket fits when active-<ticket> is at most 255 bytes', () => {
+    expect([model.fitsName('a'.repeat(248)), model.fitsName('a'.repeat(249)), model.fitsName('\u00e9'.repeat(124)),
+      model.fitsName('\u00e9'.repeat(125)), model.fitsName('\u{1F600}'.repeat(62)), model.fitsName('\u{1F600}'.repeat(63))])
+      .toEqual([true, false, true, false, true, false])
+  })
+
+  test('T55 a resumed session watches again: its stored ticket\'s marker gone, its first own write is taken', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'gone-1', isArmed: false, at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(), { store })
+    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T56 a Bash result listing 200 changed files, the marker last: taken', { options: HIDE }, async ($, on) => {
+    const changed = [...Array.from({ length: 199 }, (_, i) => `${ROOT}/src/f${i}.ts`), `${WT}/.shawarma/active-wt-1`]
+    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: changed } })
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('T57 a failed Edit of another session\'s listed marker while armed is not taken', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'plan x-1')
+    await $.tool.call({ tool: 'Edit', file_path: `${WT}/.shawarma/active-wt-1`, old_string: '#absent', new_string: 'y' } as any)
+    expect(await rows($)).toEqual([])
+    await write($, `${ROOT}/.shawarma/active-x-1`, 'x-1\ntrivial\n')
+    expect(await rows($)).toEqual(['x-1 · trivial'])
+  })
+
+  test('T44 a turn end draws the ticket\'s marker another session wrote meanwhile; its other markers stay hidden', { options: HIDE }, async ($, on) => {
+    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+    world(on, files)
+    await skill($, 'run wt-5')
+    expect(await rows($)).toEqual([])
+    files.set(...at(WT, 'wt-5', STARTED + 60_000))
+    files.set(...at(WT, 'wt-6', STARTED + 60_000))
+    await turnEnd($)
+    expect(await rows($)).toEqual(['other tree: wt-5 · trivial'])
   })
 })
 
@@ -2865,8 +2952,7 @@ describe('run review (Q6): lane 3a reproductions', () => {
     let release!: () => void
     const gate = new Promise<void>(r => (release = r))
     const log: string[] = []
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, log, new Set(), { claimed: [],
-      after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, log, new Set(), { after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
     await bash($, 'true')
     await clock.advance(10_000)
     const call = bash($, `mark ${WT} wt-7 10000`)
@@ -2884,8 +2970,7 @@ describe('run review (Q6): lane 3a reproductions', () => {
   test('Q6-1c control: same long call, no check in between', { options: ON }, async ($, on) => {
     let release!: () => void
     const gate = new Promise<void>(r => (release = r))
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
     await bash($, 'true')
     await clock.advance(10_000)
     const call = bash($, `mark ${WT} wt-7 10000`)
@@ -2899,8 +2984,7 @@ describe('run review (Q6): lane 3a reproductions', () => {
   test('Q6-2 a parallel Write (4 s later) refreshes while the marker-writing Bash call runs', { options: ON }, async ($, on) => {
     let release!: () => void
     const gate = new Promise<void>(r => (release = r))
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
     await bash($, 'true')
     await clock.advance(10_000)
     const call = bash($, `mark ${WT} wt-7 10000`)
@@ -2913,50 +2997,10 @@ describe('run review (Q6): lane 3a reproductions', () => {
     expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
   })
 
-  test('Q6-3 m16 interleave: call A paused at session.root inside claim while call B claims V', { options: ON }, async ($, on) => {
-    let cwdNow = WT
-    let first = true
-    let releaseRoot!: () => void
-    const gate = new Promise<void>(r => (releaseRoot = r))
-    const store = new Map<string, unknown>()
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [],
-      trees: [ROOT, WT, V], store, cwdNow: () => cwdNow,
-      hold: { 'session.root': () => (first ? (first = false, gate.then(() => undefined)) : undefined) } })
-    const a = bash($, 'true')
-    await settle()
-    cwdNow = V
-    await bash($, 'true')
-    releaseRoot()
-    await a
-    await bash($, 'true')
-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
-    expect((await rows($)).filter(r => r.includes('other worktree'))).toEqual([])
-  })
-
-  test('Q6-4 store.set answers out of order: A ([ROOT, WT]) lands after B ([ROOT, WT, V])', { options: ON }, async ($, on) => {
-    let cwdNow = WT
-    let first = true
-    let releaseSet!: () => void
-    const gate = new Promise<void>(r => (releaseSet = r))
-    const store = new Map<string, unknown>()
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [],
-      trees: [ROOT, WT, V], store, cwdNow: () => cwdNow,
-      hold: { 'store.set': () => (first ? (first = false, gate.then(() => undefined)) : undefined) } })
-    const a = bash($, 'true')
-    await settle()
-    cwdNow = V
-    await bash($, 'true')
-    releaseSet()
-    await a
-    await bash($, 'true')
-    await bash($, 'true')
-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
-  })
-
   for (const name of ['session.id', 'session.root', 'store.get', 'store.keys', 'store.set', 'store.delete']) {
     test(`Q6-5 ${name} never answers: the Bash call still answers within 2 s of engine clock`, { options: ON }, async ($, on) => {
       const store = new Map<string, unknown>([['claims:old', { trees: [], at: 0 }]])
-      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
         hold: { [name]: () => never() } })
       let done = false
       drop(bash($, 'true').then(() => { done = true }))
@@ -2972,39 +3016,25 @@ describe('run review (Q6): lane 3a reproductions', () => {
   for (const [label, value] of [['null', null], ['an object', {}], ['a string', 'claims:x']] as const) {
     test(`Q6-6 store.keys answers ${label}: the entry for this id is still written`, { options: ON }, async ($, on) => {
       const store = new Map<string, unknown>()
-      world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+      world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
         hold: { 'store.keys': () => Promise.resolve({ value }) } })
+      await $.tool.call({ tool: 'Skill', skill: 'strandic:shawarma', args: 'run main-1' } as any)
       await bash($, 'true')
-      await bash($, 'true')
-      expect((store.get(`claims:${SESSION}`) as any)?.trees).toEqual([ROOT])
+      expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('main-1')
     })
   }
 
   test('Q6-7 session.id answers undefined: no shared key written', { options: ON }, async ($, on) => {
     const store = new Map<string, unknown>()
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
       hold: { 'session.id': () => Promise.resolve({ value: undefined }) } })
     await bash($, 'true')
     expect([...store.keys()]).toEqual([])
   })
 
-  test('Q6-8 56 worktrees: a claimed other tree past the 50-tree scan cap (cd in, mark, cd back)', { options: ON }, async ($, on) => {
-    const many = [ROOT, ...Array.from({ length: 55 }, (_, i) => `${ROOT}/.worktrees/t${String(i).padStart(2, '0')}`)]
-    const far = many[54]!
-    let cwdNow = ROOT
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], trees: many, cwdNow: () => cwdNow })
-    await bash($, 'true')
-    cwdNow = far
-    await bash($, `mark ${far} far-1`)
-    expect(await rows($)).toEqual(['far-1 · trivial', 'other tree: main-1 · trivial', '6 worktrees not scanned'])
-    cwdNow = ROOT
-    await bash($, 'true')
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: far-1 · trivial', '6 worktrees not scanned'])
-  })
-
   test('Q6-9 a session in no repository writes no store entry', { options: ON }, async ($, on) => {
     const store = new Map<string, unknown>()
-    world(on, new Map(), '/scratch', [], new Set(), { claimed: [], store, noRepo: true, worktree: { exitCode: 128, stdout: '' } })
+    world(on, new Map(), '/scratch', [], new Set(), { store, noRepo: true, worktree: { exitCode: 128, stdout: '' } })
     await bash($, 'true')
     expect([...store.entries()]).toEqual([])
   })
@@ -3014,10 +3044,9 @@ describe('run review (Q6): lane 3a reproductions', () => {
     const NFC = `${ROOT}/.worktrees/café`
     const NFD = `${ROOT}/.worktrees/café`
     let cwdNow = `${SP}/src`
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(SP, 'sp-1'), at(NFC, 'u-1')]), ROOT, [], new Set(), { claimed: [],
-      trees: [ROOT, SP, NFC], cwdNow: () => cwdNow, links: { [NFC]: NFD } })
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(SP, 'sp-1'), at(NFC, 'u-1')]), ROOT, [], new Set(), { trees: [ROOT, SP, NFC], cwdNow: () => cwdNow, links: { [NFC]: NFD } })
     await bash($, 'true')
-    expect(await rows($)).toEqual(['sp-1 · trivial', 'other tree: main-1 · trivial', '1 run in another worktree'])
+    expect(await rows($)).toEqual(['sp-1 · trivial', 'other tree: main-1 · trivial', 'other tree: u-1 · trivial'])
     cwdNow = `${NFD}/src`
     await bash($, 'true')
     expect((await rows($))[0]).toBe('u-1 · trivial')
@@ -3040,8 +3069,7 @@ describe('run review round 3 (Q7): lane 3a-fix reproductions', () => {
     let release!: () => void
     const gate = new Promise<void>(r => (release = r))
     const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (e.command === 'long' ? gate : undefined) })
+    const clock = world(on, files, ROOT, [], new Set(), { after: (e: any) => (e.command === 'long' ? gate : undefined) })
     await bash($, 'true')
     const call = $.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any)
     await settle()
@@ -3054,34 +3082,10 @@ describe('run review round 3 (Q7): lane 3a-fix reproductions', () => {
     expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
   })
 
-  test('Q7-2 (N2) store.set for [ROOT, WT] gives up at 2 s, B lands [ROOT, WT, V], then A lands late', { options: ON }, async ($, on) => {
-    let cwdNow = WT
-    let first = true
-    let releaseSet!: () => void
-    const gate = new Promise<void>(r => (releaseSet = r))
-    const store = new Map<string, unknown>()
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [],
-      trees: [ROOT, WT, V], store, cwdNow: () => cwdNow,
-      hold: { 'store.set': () => (first ? (first = false, gate.then(() => undefined)) : undefined) } })
-    const a = bash($, 'true')
-    await settle()
-    await clock.advance(2_000)
-    await settle()
-    await a
-    cwdNow = V
-    await bash($, 'true')
-    const afterB = (store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()
-    releaseSet()
-    await settle()
-    for (let i = 0; i < 3; i++) await bash($, 'true')
-    expect({ afterB, final: (store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort() })
-      .toEqual({ afterB: [ROOT, V, WT], final: [ROOT, V, WT] })
-  })
-
   test('Q7-3 (N3) other sessions\' entries whose store.get runs past 2 s: kept, and the call answers within 2 advances', { options: ON }, async ($, on) => {
     const store = new Map<string, unknown>()
     for (let i = 0; i < 100; i++) store.set(`claims:o${i}`, { trees: ['/other'], at: T0 - 1000 })
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
       hold: { 'store.get': (e: any) => (e.key === `claims:${SESSION}` ? undefined : never()) } })
     let done = false
     drop(bash($, 'true').then(() => { done = true }))
@@ -3120,7 +3124,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
       let t = 0
       let asked = 0
       const pending: { due: number; go: () => void }[] = []
-      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
         hold: { 'store.get': () => new Promise<undefined>(r => { asked++; pending.push({ due: t + ms, go: () => r(undefined) }) }) } })
       let done = false
       drop(bash($, 'true').then(() => { done = true }, () => { done = true }))
@@ -3140,7 +3144,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
     const store = new Map<string, unknown>()
     for (let i = 0; i < 100; i++) store.set(`claims:o${i}`, { trees: ['/other'], at: T0 - 31 * DAY })
     let gets = 0
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
       hold: { 'store.delete': () => never(), 'store.get': () => { gets += 1; return undefined } } })
     const seconds = await held(clock, bash($, 'true'))
     await settle(5)
@@ -3151,7 +3155,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
   test('U3 the first-inserted other entry\'s read rejects: it is kept, and the 50 expired entries after it are deleted', { options: ON }, async ($, on) => {
     const store = new Map<string, unknown>([['claims:bad', { trees: ['/other'], at: T0 - 31 * DAY }]])
     for (let i = 0; i < 50; i++) store.set(`claims:old-${i}`, { trees: ['/other'], at: T0 - 31 * DAY })
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
       hold: { 'store.get': (e: any) => (e.key === 'claims:bad' ? Promise.reject(new Error('unreadable')) : undefined) } })
     await bash($, 'true')
     expect({ bad: store.has('claims:bad'), old: left(store, 'claims:old-') }).toEqual({ bad: true, old: 0 })
@@ -3161,7 +3165,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
     const store = new Map<string, unknown>([['claims:hang', { trees: ['/other'], at: T0 - 31 * DAY }]])
     for (let i = 0; i < 150; i++) store.set(`claims:old-${String(i).padStart(3, '0')}`, { trees: ['/other'], at: T0 - 31 * DAY })
     let id = 'a'
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store, id: () => id,
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store, id: () => id,
       hold: { 'store.get': (e: any) => (e.key === 'claims:hang' ? never() : undefined) } })
     const seen: number[] = []
     for (const next of ['a', 'b', 'c']) {
@@ -3169,12 +3173,13 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
       await held(clock, bash($, 'true'))
       seen.push(left(store, 'claims:old-'))
     }
-    expect({ seen, hang: store.has('claims:hang') }).toEqual({ seen: [50, 16, 0], hang: true })
+    // skills-4zmj: a session with no ticket writes no entry, so each pass starts over fewer keys than in 0.3.x (16 then).
+    expect({ seen, hang: store.has('claims:hang') }).toEqual({ seen: [50, 6, 0], hang: true })
   })
 
   test('U6 a listed entry whose read answers none: kept (not deleted as malformed)', { options: ON }, async ($, on) => {
     const store = new Map<string, unknown>([['claims:live', { trees: ['/other'], at: T0 - 1000 }], ['claims:old', { trees: ['/other'], at: T0 - 31 * DAY }]])
-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
       hold: { 'store.get': (e: any) => (e.key === 'claims:live' ? Promise.resolve({ value: undefined }) : undefined) } })
     await bash($, 'true')
     expect({ live: store.has('claims:live'), old: store.has('claims:old') }).toEqual({ live: true, old: false })
@@ -3186,7 +3191,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
     let t = 0
     let asked = 0
     const pending: { due: number; go: () => void }[] = []
-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
+    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
       hold: { 'store.get': () => new Promise<undefined>(r => { asked++; pending.push({ due: t + 1_900, go: () => r(undefined) }) }) } })
     let done = false
     drop($.session.start({ source: 'startup', cwd: ROOT } as any).then(() => { done = true }, () => { done = true }))
@@ -3219,7 +3224,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped, 
       }
       return (on as any)(name, ...args)
     }) as any
-    const clock = world(tapped, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store })
+    const clock = world(tapped, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store })
     await bash($, 'true')
     await clock.advance(10_000)
     expect(fired.length).toBe(0)
@@ -3283,10 +3288,10 @@ describe('cm2l: the 15 s check survives a failed pass', () => {
     expect(await bandText($)).toMatch(/· run W2 ·/)
   })
 
-  test('C4 (skills-0wsk) a check that throws: no row, no more-row, the pane says so; both back within 15 s', { options: ON }, async ($, on) => {
+  test('C4 (skills-0wsk) a check that throws: no row, no more-row, the pane says so; both back within 15 s', { options: { ...ON, others: 'count' } }, async ($, on) => {
     const st = { boom: false }
     const files = new Map([plan, [`${WT}/.shawarma/active-skills-y`, { text: 'skills-y\ntrivial\n', mtimeMs: STARTED + 70_000 }] as [string, File]])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [ROOT], hold: { 'clock.now': () =>
+    const clock = world(on, files, ROOT, [], new Set(), { hold: { 'clock.now': () =>
       (st.boom ? (st.boom = false, Promise.reject(new Error('clock failed'))) : undefined) } })
     await write($, MARKER, MARKER_TEXT('run W1'))
     const BIG = { ...BAND, maxRows: 8, scroll: { offset: 0, bodyRows: 8 } }
@@ -3294,13 +3299,13 @@ describe('cm2l: the 15 s check survives a failed pass', () => {
       (await (await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BIG } as any))
         .findAll({ type: 'Text' })).map((one: any) => one.text as string)
     await clock.advance(15_000)
-    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 run in another worktree'])
+    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 other run'])
     st.boom = true
     await clock.advance(15_000)
     expect(await band()).toEqual([])
     expect(await pane($)).toBe('Shawarma state could not be read.')
     await clock.advance(15_000)
-    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 run in another worktree'])
+    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 other run'])
   })
 
   test('C5 a refresh that fails inside the check: the check goes on and draws the row again', { options: ON }, async ($, on) => {
@@ -3544,7 +3549,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
   test('V9 the main working directory lost after a call, then a subagent Bash call: nothing drawn, no row labelled by the project root', { options: ON }, async ($, on) => {
     let dir = ROOT
     let fail = false
-    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, claimed: [ROOT, WT], root: ROOT,
+    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, root: ROOT,
       hold: { 'session.cwd': () => (fail ? Promise.reject(new Error('cwd failed')) : undefined) } })
     await $.session.start({ source: 'startup', cwd: ROOT } as any)
     dir = WT
@@ -3577,7 +3582,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
     let dir = ROOT
     let clock: any
     const hold = { 'session.cwd': () => (late ? clock.sleep(3_000).then(() => undefined) : undefined) }
-    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, claimed: [ROOT, WT], root: ROOT, hold })
+    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, root: ROOT, hold })
     await $.session.start({ source: 'startup', cwd: ROOT } as any)
     await bash($, 'true')
     expect(await band($)).toEqual(['m · trivial · since 14:00', 'other tree: w · trivial · since 14:00'])
@@ -3601,7 +3606,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
     let dir = ROOT
     let clock: any
     const hold = { 'session.cwd': () => (late ? clock.sleep(3_000).then(() => undefined) : undefined) }
-    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, claimed: [ROOT, WT], root: ROOT, hold })
+    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, root: ROOT, hold })
     await $.session.start({ source: 'startup', cwd: ROOT } as any)
     await bash($, 'true')
     dir = WT
@@ -3630,7 +3635,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
   // W3-R3 (fix review F1): the check's own read lost empties the band at that tick, not at the next one.
   test('V16 rows drawn, then the 15 s check\'s own cwd read rejected: nothing drawn after that tick', { options: ON }, async ($, on) => {
     let bad = false
-    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { claimed: [ROOT, WT], root: ROOT,
+    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { root: ROOT,
       hold: { 'session.cwd': () => (bad ? Promise.reject(new Error('x')) : undefined) } })
     await $.session.start({ source: 'startup', cwd: ROOT } as any)
     await bash($, 'true')
@@ -3645,7 +3650,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
     let bad = false
     const T = '/lnk/r'
     const files: Files = new Map([[`${T}/.shawarma/active-p`, { text: 'docs/p\nplan 1\n', mtimeMs: STARTED + 5 }]])
-    const clock = world(on, files, '/real/r', [], new Set(), { trees: [T], links: { '/lnk': '/real' }, claimed: [T], root: '/real/r',
+    const clock = world(on, files, '/real/r', [], new Set(), { trees: [T], links: { '/lnk': '/real' }, root: '/real/r',
       hold: { 'session.cwd': () => (bad ? never() : undefined) } })
     const paneText = async () => {
       const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
@@ -3663,92 +3668,6 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
     expect(await paneText()).not.toContain('outside its tree')
   })
 
-  // W3-R4 (round-3 fix review G1): a turn end whose cwd read is lost keeps the turn's folders, so a worktree written
-  // more than 64 writes back in that turn is claimed once git lists it.
-  test('V18 a worktree written 70 writes before a turn end whose cwd read rejects: the band labels it other tree: k', { options: ON }, async ($, on) => {
-    let bad = false
-    const X = `${ROOT}/.worktrees/x`
-    const trees = [ROOT]
-    const clock = world(on, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), { trees, claimed: [ROOT], root: ROOT,
-      hold: { 'session.cwd': () => (bad ? Promise.reject(new Error('x')) : undefined) } })
-    const step = async (ms: number) => { for (let t = 0; t < ms; t += 500) { await clock.advance(500); await settle(3) } }
-    await $.session.start({ source: 'startup', cwd: ROOT } as any)
-    await write($, `${X}/.shawarma/active-k`, 'k\ntrivial\n')
-    for (let i = 0; i < 70; i++) { await clock.advance(3_000); await settle(2); await write($, `${ROOT}/d${i}/f.txt`, 'x') }
-    trees.push(X)
-    bad = true
-    const end = $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-    await step(4_000); await end
-    bad = false
-    await bash($, 'true')
-    const afterBash = await band($)
-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-    await bash($, 'true')
-    const rows = ['m · trivial · since 14:00', 'other tree: k · trivial · since 14:01']
-    expect({ afterBash, later: await band($) }).toEqual({ afterBash: rows, later: rows })
-  })
-
-  // W3-R5 (round-4 fix review F1): the 15 s check reading the directory while a lost turn end's refresh still waits
-  // does not let that turn end clear folders its own refresh never placed.
-  test('V19 a lost turn end racing a 15 s check that reads the directory: the worktree written 70 writes back is still other tree: k', { options: ON }, async ($, on) => {
-    let phase = false, n = 0
-    const X = `${ROOT}/.worktrees/x`
-    const trees = [ROOT]
-    let clock: any
-    clock = world(on, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), { trees, claimed: [ROOT], root: ROOT, hold: {
-      // The turn end's two reads never answer (give up at +2 s and +4 s); the check's read answers 1 s after it is asked.
-      'session.cwd': () => { if (!phase) return undefined; n += 1; return n <= 2 ? never() : clock.sleep(1_000).then(() => undefined) },
-      // The check's refresh waits 3 s on the project root, past the turn end's give-up.
-      'session.root': () => (phase ? clock.sleep(3_000).then(() => undefined) : undefined) } })
-    const step = async (ms: number) => { for (let t = 0; t < ms; t += 100) { await clock.advance(100); await settle(2) } }
-    await $.session.start({ source: 'startup', cwd: ROOT } as any)
-    const t0 = clock.now()
-    await write($, `${X}/.shawarma/active-k`, 'k\ntrivial\n')
-    for (let i = 0; i < 70; i++) { await clock.advance(3_000); await settle(2); await write($, `${ROOT}/d${i}/f.txt`, 'x') }
-    trees.push(X)
-    // Start the turn end 2.4 s before a check tick.
-    const now = clock.now()
-    let tick = t0 + 15_000 * Math.ceil((now - t0) / 15_000)
-    while (tick - 2_400 < now + 200) tick += 15_000
-    await clock.advance(tick - 2_400 - now); await settle(3)
-    phase = true
-    const end = $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-    await step(9_000); await end
-    phase = false
-    await bash($, 'true')
-    const afterBash = await band($)
-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-    await bash($, 'true')
-    const rows = ['m · trivial · since 14:00', 'other tree: k · trivial · since 14:01']
-    expect({ asked: n >= 3, afterBash, later: await band($) }).toEqual({ asked: true, afterBash: rows, later: rows })
-  })
-
-  // W3-R6 (round-5 fix review F1): a turn end whose claim placed the folders counts as placed even when its later
-  // session.usage call fails, so it clears the turn's spans and a marker another session wrote then is not claimed.
-  test('V20 a turn end whose usage call rejects after the claim: another session\'s worktree is not claimed later', { options: ON }, async ($, on) => {
-    let bad = false
-    const Y = `${ROOT}/.worktrees/y`
-    const trees = [ROOT]
-    const files: Files = new Map([at(ROOT, 'm')])
-    let clock: any
-    clock = world(on, files, ROOT, [], new Set(), { trees, claimed: [ROOT], root: ROOT, hold: {
-      'session.usage': () => (bad ? Promise.reject(new Error('x')) : undefined),
-      // Another session writes y during this session's Bash call `other`.
-      'tool.call': (e: any) => { if (e.command === 'other') files.set(`${Y}/.shawarma/active-y`, { text: 'y\ntrivial\n', mtimeMs: clock.now() }); return undefined } } })
-    const step = async (ms: number) => { for (let t = 0; t < ms; t += 500) { await clock.advance(500); await settle(3) } }
-    await $.session.start({ source: 'startup', cwd: ROOT } as any)
-    await bash($, 'other')
-    for (let i = 0; i < 70; i++) { await clock.advance(3_000); await settle(2); await write($, `${ROOT}/d${i}/f.txt`, 'x') }
-    bad = true
-    const end = $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-    await step(4_500); await end
-    bad = false
-    trees.push(Y)
-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-    await bash($, 'true')
-    expect(await band($)).toEqual(['m · trivial · since 14:00', '1 run in another worktree'])
-  })
-
   test('V7 session calls answering at once: after a Bash call, a band draw with context on and a 10 s advance, no 2 s timer resolves', { options: { ...ON, context: true } }, async ($, on) => {
     const fired: number[] = []
     const tapped = ((name: string, ...args: any[]) => {
@@ -3759,140 +3678,12 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
       return (on as any)(name, ...args)
     }) as any
     let asked = 0
-    const clock = world(tapped, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), { claimed: [] })
+    const clock = world(tapped, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), {})
     await bash($, 'true')
     expect((await band($)).length).toBe(1)
     await clock.advance(10_000)
     // Attack A9: 11 timers asked by the first Bash call and 1 by the draw, none fired.
     expect({ asked: asked > 0, fired: fired.length }).toEqual({ asked: true, fired: 0 })
-  })
-})
-
-describe('skills-5w5c: a running call keeps its span until it ends', () => {
-  const at = (tree: string, ticket: string, when = STARTED + 5): [string, File] => [`${tree}/.shawarma/active-${ticket}`, { text: `${ticket}\ntrivial\n`, mtimeMs: when }]
-  const rows = async ($: any): Promise<string[]> =>
-    ((await (await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND }))
-      .findAll({ type: 'Text' })) as any[]).map(one => (one.text as string).replace(/ · since.*/, ''))
-  const T0 = STARTED + 120_000
-  const settle = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise(r => (globalThis as any).setTimeout(r, 1)) }
-  const never = () => new Promise<never>(() => undefined)
-  const turnEnd = ($: any) => $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
-  /** A main turn end, then 64 main writes: the long call's span is out of both capped lists. */
-  const evict = async ($: any) => {
-    await turnEnd($)
-    for (let i = 0; i < 64; i++) await write($, `${ROOT}/src/f${i}.ts`, 'x')
-  }
-
-  test('V1 a long subagent call writes its marker mid-call after a turn end and 64 writes; the 15 s check lists it: own run, during and after', { options: ON }, async ($, on) => {
-    let release!: () => void
-    const gate = new Promise<void>(r => (release = r))
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (e.command === 'long' ? gate : undefined) })
-    await bash($, 'true')
-    const call = $.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any)
-    await settle()
-    await evict($)
-    await clock.advance(10_000)
-    files.set(...at(WT, 'wt-7', T0 + 10_000))
-    await clock.advance(15_000)
-    await settle()
-    const during = await rows($)
-    release()
-    await call
-    await bash($, 'true')
-    expect({ during, after: await rows($) }).toEqual({
-      during: ['main-1 · trivial', 'other tree: wt-7 · trivial'],
-      after: ['main-1 · trivial', 'other tree: wt-7 · trivial'] })
-  })
-
-  test('V2 two long subagent calls; the first ends, the second writes its marker after the eviction: own run', { options: ON }, async ($, on) => {
-    let release1!: () => void
-    let release2!: () => void
-    const gate1 = new Promise<void>(r => (release1 = r))
-    const gate2 = new Promise<void>(r => (release2 = r))
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (e.command === 'long1' ? gate1 : e.command === 'long2' ? gate2 : undefined) })
-    await bash($, 'true')
-    const call1 = $.tool.call({ tool: 'Bash', command: 'long1', agentId: 'a1' } as any)
-    const call2 = $.tool.call({ tool: 'Bash', command: 'long2', agentId: 'a2' } as any)
-    await settle()
-    await evict($)
-    release1()
-    await call1
-    await clock.advance(10_000)
-    files.set(...at(WT, 'wt-8', T0 + 10_000))
-    await clock.advance(15_000)
-    await settle()
-    const during = await rows($)
-    release2()
-    await call2
-    expect(during).toEqual(['main-1 · trivial', 'other tree: wt-8 · trivial'])
-  })
-
-  test('V3 a hook above answers a long call first while the call beneath never ends: its span is released; another session\'s marker after the eviction is not claimed', {
-    options: ON,
-    plugins: [{ name: 'above', tier: 'prepend', register(up: any) {
-      up('tool.call', async ($: any, e: any, next: any) => {
-        if (e.command !== 'long') return next(e)
-        return Promise.race([next(e), $.clock.sleep(5_000).then(() => ({ result: { type: 'text', text: 'answered above' } }))])
-      })
-    } }] } as any, async ($, on) => {
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (e.command === 'long' ? never() : undefined) })
-    await bash($, 'true')
-    let answer: unknown = 'pending'
-    drop($.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any).then((v: any) => { answer = v?.result?.text }))
-    await settle()
-    await clock.advance(6_000)
-    await settle()
-    await evict($)
-    await clock.advance(60_000)
-    files.set(...at(WT, 'other-1', T0 + 66_000))
-    await clock.advance(15_000)
-    await settle()
-    expect({ answer, rows: await rows($) }).toEqual({ answer: 'answered above', rows: ['main-1 · trivial', '1 run in another worktree'] })
-  })
-
-  test('V4 a long call whose end-time read fails closes its span: another session\'s marker after the eviction is not claimed', { options: ON }, async ($, on) => {
-    let release!: () => void
-    const gate = new Promise<void>(r => (release = r))
-    let nowFails = 0
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (e.command === 'long' ? gate : undefined),
-      hold: { 'clock.now': () => (nowFails > 0 ? (nowFails -= 1, Promise.reject(new Error('clock'))) : undefined) } })
-    await bash($, 'true')
-    const call = $.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any).catch(() => undefined)
-    await settle()
-    nowFails = 1
-    release()
-    await call
-    nowFails = 0
-    await evict($)
-    await clock.advance(60_000)
-    files.set(...at(WT, 'other-1', T0 + 60_000))
-    await clock.advance(15_000)
-    await settle()
-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
-  })
-
-  test('V5 accepted (Q1): a subagent call that never ends keeps its span open, past a turn end and 64 writes: another session\'s marker is claimed', { options: ON }, async ($, on) => {
-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
-      after: (e: any) => (e.command === 'hang' ? never() : undefined) })
-    await bash($, 'true')
-    drop($.tool.call({ tool: 'Bash', command: 'hang', agentId: 'a1' } as any))
-    await settle()
-    await evict($)
-    await turnEnd($)
-    await clock.advance(600_000)
-    files.set(...at(WT, 'other-1', T0 + 600_000))
-    await clock.advance(15_000)
-    await settle()
-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: other-1 · trivial'])
   })
 })
 
