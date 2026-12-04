@@ -1,0 +1,6 @@
+2026-12-04 | D1 DEFAULT | only the main session's skill calls set the ticket; a subagent's Skill call (agentId set) is ignored | lanes and workflow agents run inside the session's ticket; a subagent naming another ticket would switch the row
+2026-12-04 | D2 DEFAULT | a call counts when the skill is `shawarma` or ends `:shawarma` and its args start `plan <token>` or `run <token>`; anything else leaves the ticket unchanged | spike Q1: names arrive with their plugin prefix (`sk:shaw`)
+2026-12-04 | D3 DEFAULT | read the call at `command.run` (typed) and `tool.call` on Skill (model or orchestrator), never by parsing `skill.prompt` text | spike Q1, Q2: both give the args as fields; `skill.prompt` has them only in the prompt text
+2026-12-04 | D4 DEFAULT | when the ticket's marker is in two trees, show both rows, the current tree first, the other labelled `other tree:` | a leftover marker in another tree should stay visible
+2026-12-04 | D5 DEFAULT | after /clear the process keeps the ticket and writes it under the new session id, as claims do today | /clear gives a new id and no session.start (claude-code.d.ts SessionEndInput.reason)
+2026-12-04 | D6 DEFAULT | version 0.4.0 | what a session shows changes
