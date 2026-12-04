@@ -1,0 +1,2212 @@
+diff --git a/.claude-plugin/marketplace.json b/.claude-plugin/marketplace.json
+index b7ce28e..8c2b86f 100644
+--- a/.claude-plugin/marketplace.json
++++ b/.claude-plugin/marketplace.json
+@@ -22,7 +22,7 @@
+       "name": "shawarma-companion",
+       "source": "./mods/shawarma-companion",
+       "description": "Shows the active shawarma plans and runs above the prompt, one row each: ticket, step, decisions so far.",
+-      "version": "0.3.8",
++      "version": "0.4.0",
+       "author": { "name": "Strandic" },
+       "category": "workflow",
+       "keywords": ["shawarma", "mod", "claude-code"]
+diff --git a/mods/shawarma-companion/.claude-plugin/plugin.json b/mods/shawarma-companion/.claude-plugin/plugin.json
+index fd7e956..691f184 100644
+--- a/mods/shawarma-companion/.claude-plugin/plugin.json
++++ b/mods/shawarma-companion/.claude-plugin/plugin.json
+@@ -1,12 +1,13 @@
+ {
+   "name": "shawarma-companion",
+-  "version": "0.3.8",
++  "version": "0.4.0",
+   "description": "Shows the active shawarma plans and runs above the prompt, one row each: ticket, step, decisions so far.",
+   "author": { "name": "Strandic" },
+   "types": "./types/index.d.ts",
+   "userConfig": {
+     "band": { "type": "boolean", "title": "Band", "description": "Show the plan/run row above the prompt", "default": true },
+     "pane": { "type": "boolean", "title": "Pane", "description": "Offer /shawarma-companion to open the detail pane", "default": true },
+-    "context": { "type": "boolean", "title": "Context", "description": "Add context-window use to the row", "default": false }
++    "context": { "type": "boolean", "title": "Context", "description": "Add context-window use to the row", "default": false },
++    "others": { "type": "string", "title": "Other runs", "description": "Other sessions' runs: hidden, a count row, or full rows", "options": ["hidden", "count", "full"], "default": "hidden" }
+   }
+ }
+diff --git a/mods/shawarma-companion/CHANGELOG.md b/mods/shawarma-companion/CHANGELOG.md
+index e1d4359..085eed0 100644
+--- a/mods/shawarma-companion/CHANGELOG.md
++++ b/mods/shawarma-companion/CHANGELOG.md
+@@ -5,6 +5,15 @@ All notable changes to the `shawarma-companion` mod. The version is the one in
+ 
+ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+ 
++## [0.4.0] - unreleased
++
++### Changed
++- A session shows the run of its own ticket, not every run in the worktrees it worked in. On a machine with many sessions, a session's band could fill with other sessions' runs: every session started in the main checkout showed every marker written there, and a marker another session wrote while one of this session's calls ran was shown too. The ticket is the one named by the session's last `plan <ticket>` or `run <ticket>` call to the shawarma skill, typed or through the Skill tool. When the argument names no marker, or the session never called the skill, the first marker the session's own calls write becomes its ticket. The ticket survives `/clear` and `--resume` (skills-4zmj).
++- Other sessions' runs are hidden by default. The new `others` setting counts them in one dimmed row (`count`, `<n> other runs`) or shows a full row for each (`full`). The count row no longer says "in other worktrees", since other runs can be in the session's own tree; the pane's list is now headed `Other runs:` (skills-4zmj).
++
++### Removed
++- Worktree claims: the claimed worktrees, the time windows of writing calls, and the claims saved in the store. Claims saved by 0.3.x are deleted after 30 days (skills-4zmj).
++
+ ## [0.3.8] - unreleased
+ 
+ ### Fixed
+diff --git a/mods/shawarma-companion/README.md b/mods/shawarma-companion/README.md
+index e7e6496..464e022 100644
+--- a/mods/shawarma-companion/README.md
++++ b/mods/shawarma-companion/README.md
+@@ -2,7 +2,7 @@
+ 
+ A Claude Code mod. It shows the shawarma plans and runs that are active in your repository, one row per ticket above the prompt, and offers a pane with more detail.
+ 
+-A mod is a plugin that changes Claude Code's own interface. This one only reads your files. It writes only to its own store: the list of worktrees each session works in (see [Which runs a session shows](#which-runs-a-session-shows)).
++A mod is a plugin that changes Claude Code's own interface. This one only reads your files. It writes only to its own store: the ticket each session works on (see [Which runs a session shows](#which-runs-a-session-shows)).
+ 
+ ## Install
+ 
+@@ -25,27 +25,37 @@ The mod looks in every tree of the repository the session runs in. It finds the
+ 
+ ## Which runs a session shows
+ 
+-A session shows full rows only for the worktrees it works in. These are its *claimed* worktrees. The runs of every other worktree are only counted, in the last dimmed row.
++A session shows the run of its own ticket. Other sessions' runs are hidden by default; the `others` setting can count them or show them (see [Settings](#settings)).
+ 
+-A session claims a worktree when:
++The session's ticket is the one named by its last call to the shawarma skill, `plan <ticket>` or `run <ticket>`. The mod sees two kinds of call:
+ 
+-- its working directory is in it. A shell `cd` moves the working directory. `EnterWorktree` and `/cd` move it too.
+-- its project root is in it. `EnterWorktree` and `/cd` move the project root.
+-- one of its Write, Edit or NotebookEdit calls writes a file in it. A path written through a link, such as `/tmp/…` on macOS, is checked through its real path.
+-- one of its Bash calls changes a file in it, as Claude Code reports it. Claude Code reports only the changes in the working tree the session is in.
+-- a marker in it was written during one of the session's own Write, Edit, NotebookEdit or Bash calls, by any tool. This catches a marker a Bash command writes into another worktree. A marker another session writes at that same moment is claimed too. A call counts while it runs, however long, so a long subagent call claims a new marker it writes partway through. A call the engine abandons, or one whose end time the mod fails to read, counts on until a main turn end and 64 newer writing calls. A call that never ends keeps counting: until then, a new marker another session adds in a scanned worktree is claimed too.
++- a typed slash command, `/shawarma plan <ticket>` or `/<plugin>:shawarma plan <ticket>`, such as `/strandic:shawarma plan skills-x`;
++- a call of the `Skill` tool with the skill `shawarma` or `<plugin>:shawarma` and those arguments. This covers a start the model makes, and one an orchestrator sends into the session.
+ 
+-The mod checks the working directory and the project root at each update and every 15 seconds while a row is shown. It checks the folders of the last 64 files the session wrote at each update, so a worktree made and written in the same turn is claimed once git lists it. Subagents' calls count, but a subagent's own working directory does not.
++The ticket is the word after `plan` or `run`, which must open the arguments. A word too long for a marker's file name, `active-<ticket>`, which holds at most 255 bytes, cannot be a marker's name: the mod treats it as naming no marker (see below). A call that names no ticket, such as `retro` or `run` alone, leaves the ticket as it was. A call from a subagent leaves it as it was too. The last call wins: a session that moves on to another ticket switches rows.
+ 
+-Claims only grow: a worktree stays claimed for the rest of the session, even after the session moves away. A session that claims no worktree saves nothing. Each call to the session or the store gives up after 2 seconds; a call that gives up claims nothing that update. They survive `/clear`. The mod saves them in its store, keyed by the session id, so `--resume` brings them back. A saved entry not updated for 30 days is deleted. The mod looks for such entries at a session's first update that reads the session's own entry, and stops looking 2 seconds after it starts. So the first update waits at most about 6 seconds for the store: 2 for the session's own entry, 2 for the clean-up, 2 to save its claims. Every 2-second limit relies on the engine's timer; if the engine never fires it, a session or store call that never answers holds the update. A session call that gives up counts as one that failed. When the working directory cannot be read after a tool call, at a turn end or in the 15-second check, the mod forgets the one it knew and draws nothing until the working directory is read again: at the main session's next tool call or turn end, at the next 15-second check, or when a session starts. It then finds the worktrees again from the folder it reads. An update that cannot learn when the session started draws nothing too; so does a drawing with `context` on that cannot learn how full the context is. So a session that never answers holds each Write, Edit, NotebookEdit or Bash call 2 seconds before it runs. One update asks the session at most eight things, so it waits at most 16 seconds for the session, on top of its waits for git, files and the store. The mod skips an entry it cannot read, or that reads as unset (no value). Sessions usually start at different entries, so one entry that never answers does not stop every session's clean-up.
++The session shows that ticket's marker, `.shawarma/active-<ticket>`, in every tree the mod scans. When the marker is in two trees, both rows show, the current tree's first. When the marker goes, the run has ended: the band shows nothing for it, and the pane says `no longer active`.
+ 
+-The *current* worktree is the one that holds the working directory, or else the one that holds the project root. Its rows come first. Rows from the other claimed worktrees start with `other tree: `.
++**When the argument names no marker.** An argument can name the ticket in another way, for example a link or a short id. Then the first marker the session's own calls write after the skill call, and that the mod lists, becomes its ticket. A session that never called the skill, for example a forked one (`--fork-session`), takes the first marker its own calls write in the same way. A call writes a marker when:
++
++- it is a Write, Edit or NotebookEdit call whose path is a marker in a tree the mod scans. A relative path is read against the working directory. A call that fails writes nothing.
++- it is a Bash call and Claude Code lists the marker among the files the call changed. Claude Code lists only the changes in the working tree the session is in, and version 2.1.337 listed none at all in our tests. So write the marker with the Write tool, or call the skill with the ticket's name.
++
++A marker the mod does not list is not taken: one outside the trees it scans, or one the call deleted.
++
++Once the mod has listed the marker of the session's ticket, or the session has taken a marker it wrote, later writes of other markers do not change the ticket, even after that marker goes. Only the next skill call does. A subagent's writes count as the session's own.
++
++A marker another session writes is never taken, even when it is written while one of this session's calls runs.
++
++The ticket survives `/clear`: the process keeps it. The mod saves it in its store, keyed by the session id, so `--resume` brings it back. A resumed session watches its writes again until it sees its ticket's marker: if that run has ended, the first marker it writes becomes its ticket. A skill call made before the saved entry is read wins over it. A forked session gets a new id and does not find its parent's entry. A session that never had a ticket saves nothing. Each call to the session or the store gives up after 2 seconds. A saved entry not updated for 30 days is deleted, and so are the entries version 0.3 saved. The mod looks for such entries at a session's first update that reads the session's own entry, and stops looking 2 seconds after it starts. Every 2-second limit relies on the engine's timer; if the engine never fires it, a session or store call that never answers holds the update. When the working directory cannot be read after a tool call, at a turn end or in the 15-second check, the mod forgets the one it knew and draws nothing until the working directory is read again: at the main session's next tool call or turn end, at the next 15-second check, or when a session starts. An update that cannot learn when the session started draws nothing too; so does a drawing with `context` on that cannot learn how full the context is. One update asks the session at most six things, so it waits at most 12 seconds for the session, on top of its waits for git, files and the store. The mod skips a store entry it cannot read, or that reads as unset (no value).
++
++The *current* worktree is the one that holds the working directory, or else the one that holds the project root. Its rows come first. Rows from other worktrees start with `other tree: `.
+ 
+ ## The rows
+ 
+-The band above the prompt shows one row per marker in a claimed worktree. The markers in the current worktree come first. The others follow, newest first. If the rows do not fit, the band scrolls.
++The band above the prompt shows one row per marker of the session's ticket. With `others` set to `full`, it also shows one row per other marker, after the session's own. In each group the markers in the current worktree come first, the others follow, newest first. If the rows do not fit, the band scrolls.
+ 
+-The mod looks in at most 50 trees: the current worktree first, then the other claimed worktrees, then the rest. It reads and shows at most 20 markers. When there are more, a last dimmed row says so. `+<n> more not shown` counts the markers it found but did not read. `1 run in another worktree` or `<n> runs in other worktrees` counts the markers in worktrees the session has not claimed. `1 worktree not scanned` or `<k> worktrees not scanned` counts the trees it did not look in. The row shows even when no other row does.
++The mod looks in at most 50 trees: the current worktree first, then the rest. A ticket's marker in a tree past the 50th is not found. It reads and shows at most 20 markers. When there are more, a last dimmed row says so. `+<n> more not shown` counts the markers it found but did not read. With `others` set to `count`, `1 other run` or `<n> other runs` counts the other sessions' markers, in the current worktree or another. `1 worktree not scanned` or `<k> worktrees not scanned` counts the trees it did not look in. The row shows even when no other row does.
+ 
+ A row reads:
+ 
+@@ -78,9 +88,9 @@ The plan folder must be inside the marker's own tree: the tree root or a folder
+ 
+ No row runs wider than the window. The mod counts a row's width in screen cells, as the terminal draws it: a Chinese, Japanese or Korean character or an emoji takes two cells, an accent joined to a letter none. It cuts between whole characters, so an emoji is never split. Where it cannot tell how wide the terminal draws a character, it mostly counts more cells, not fewer, so the title may be cut a little early. Two kinds are counted short: an accent joined to a letter counts none even where a terminal gives it a cell, and a few rare sequences count one cell less than the terminal draws. If a row still turns out too wide, Claude Code's terminal cuts its end with `…` instead of wrapping it. The ticket follows the labels. In a window narrower than about 40 columns the labels can push the ticket out of view. The title is cut first, then the problem text, then the end of the line. Control characters and characters that could reorder the text on screen are drawn as spaces. Characters that draw nothing, such as a zero-width space or a byte-order mark, are left out, except inside a standard emoji (one of the sequences Unicode lists), a variation selector after the character it changes, and the joiners U+200C and U+200D, which shape the letters or emoji around them. Where leaving one out would join the characters on either side into one, for example two flags, a space stands in its place.
+ 
+-The rows update after each Write, Edit, NotebookEdit or Bash call, at the end of each turn, and at session start. While a row or the more-row is shown, the mod also lists each tree's `.shawarma` folder and each shown plan folder every 15 seconds. So a marker, `plan.md` or `decisions.md` another session changes shows within 15 seconds, in the trees found at the last update. Two changes wait for this session's next tool call or turn end: a worktree added since the last update, and a marker rewritten with the same file time. The band keeps what it read from `plan.md` and `decisions.md` with each file's time. So in the band, a rewrite of either file that keeps the same file time is not seen until that time changes. The pane reads both files again each time it draws. When no row is shown, no check runs: a marker written outside the session shows at this session's next tool call or turn end. One exception: when an update fails as a whole while the check runs, the band shows nothing, and the check keeps running. The rows come back at the first check after the error clears.
++The rows update after each Write, Edit, NotebookEdit or Bash call, after each call of the shawarma skill, at the end of each turn, and at session start. While a row or the more-row is shown, the mod also lists each tree's `.shawarma` folder and each shown plan folder every 15 seconds. So a marker, `plan.md` or `decisions.md` another session changes shows within 15 seconds, in the trees found at the last update. Two changes wait for this session's next tool call or turn end: a worktree added since the last update, and a marker rewritten with the same file time. The band keeps what it read from `plan.md` and `decisions.md` with each file's time. So in the band, a rewrite of either file that keeps the same file time is not seen until that time changes. The pane reads both files again each time it draws. When no row is shown, no check runs: a marker written outside the session shows at this session's next tool call or turn end. One exception: when an update fails as a whole while the check runs, the band shows nothing, and the check keeps running. The rows come back at the first check after the error clears.
+ 
+-The mod does not say which session wrote a marker. A row with no label is in the current worktree, and its marker was written after this session started and less than 12 hours ago.
++The mod does not say which session wrote a marker. A row of the session's own ticket may have been written by another session working on the same ticket. A row with no label is in the current worktree, and its marker was written after this session started and less than 12 hours ago.
+ 
+ ## The pane
+ 
+@@ -94,14 +104,14 @@ When no row is shown, the pane says the first of these that applies:
+ 
+ - `Shawarma state could not be read.`: the last scan failed.
+ - `No scan has run since the mod loaded.`
+-- `No row drawn:` followed by the more-row's text, then `In other worktrees:` and their tickets when there are any.
++- `No row drawn:` followed by the more-row's text, then `Other runs:` and their tickets when `others` is `count` and there are any.
+ - `No shawarma marker in the last scan.`
+ 
+ The command `/shawarma-companion` opens the pane on the first row. The pane shows:
+ 
+ - the title and the step, with the row's labels (`other tree:`, then `stale:` or `earlier session:`) in front when it has them;
+ - the other tickets shown in the band, each with `(stale)` or `(earlier session)` when that applies;
+-- `In other worktrees:` and the tickets of the worktrees the session has not claimed, at most 20, sorted;
++- with `others` set to `count`, `Other runs:` and the tickets of the other sessions' markers, at most 20, sorted;
+ - the recap: section 1 of `plan.md`;
+ - the decisions: the dated rows of `decisions.md`, the same lines the band counts, one per bullet as written. Headings, blank lines and other lines are left out. With no dated row, or no `decisions.md`, it reads `_None recorded._`;
+ - the amendments: section 9 of `plan.md`;
+@@ -116,6 +126,7 @@ If `plan.md` does not exist yet, the pane says there is no brief yet and shows o
+ | `band` | on | Shows the rows above the prompt, one per active shawarma plan or run. Off: no rows. |
+ | `pane` | on | Adds the `/shawarma-companion` command and makes each row open the pane when pressed. Off: no command, and the rows are not pressable. |
+ | `context` | off | Adds `· ctx <p>%` to the first row: the share of the context window in use. |
++| `others` | hidden | Other sessions' runs. `hidden`: not shown. `count`: one dimmed row counts them, and the pane lists their tickets. `full`: a full row for each, after the session's own, for a session that watches every run. |
+ 
+ ## What it leaves out
+ 
+diff --git a/mods/shawarma-companion/hooks/model.ts b/mods/shawarma-companion/hooks/model.ts
+index ad89e6c..7857e2d 100644
+--- a/mods/shawarma-companion/hooks/model.ts
++++ b/mods/shawarma-companion/hooks/model.ts
+@@ -24,15 +24,16 @@ export function isStaleAt(at: number, now: number): boolean {
+ export function moreText(markers: number, trees: number, others = 0): string | null {
+   const parts = [
+     ...(markers > 0 ? [`+${markers} more not shown`] : []),
+-    ...(others > 0 ? [`${others} ${others === 1 ? 'run in another worktree' : 'runs in other worktrees'}`] : []),
++    // skills-4zmj: other sessions' runs may be in this session's own tree, so the count names no tree.
++    ...(others > 0 ? [`${others} ${others === 1 ? 'other run' : 'other runs'}`] : []),
+     ...(trees > 0 ? [`${trees} ${trees === 1 ? 'worktree' : 'worktrees'} not scanned`] : []),
+   ]
+   return parts.length === 0 ? null : parts.join(' · ')
+ }
+ 
+ /**
+- * The label a row's title carries: `other tree: ` when the row is in a claimed
+- * tree that is not the current one (s6qg Q2), then `stale: `, `earlier session: `
++ * The label a row's title carries: `other tree: ` when the row is in a tree
++ * that is not the current one (s6qg Q2), then `stale: `, `earlier session: `
+  * or nothing (Q5 order).
+  */
+ export function labelOf(row: { isStale?: boolean; isEarlier: boolean; isOtherTree?: boolean }): string {
+@@ -40,7 +41,53 @@ export function labelOf(row: { isStale?: boolean; isEarlier: boolean; isOtherTre
+   return `${where}${row.isStale === true ? 'stale: ' : row.isEarlier ? 'earlier session: ' : ''}`
+ }
+ 
+-/** One session's saved claims in the mod's store (s6qg Q4): the tree roots and when they were last written. */
++/**
++ * skills-4zmj: the session's ticket, and whether a marker its own calls write may set it
++ * (`isArmed`): at start, after a skill call and after a resume, until the ticket's marker is
++ * listed or the session's own write is taken. Only the ticket is stored (Q3).
++ */
++export type Own = { ticket: string | null; isArmed: boolean }
++export const NO_OWN: Own = { ticket: null, isArmed: true }
++/** skills-4zmj Q1: which other sessions' runs the band shows. */
++export type Others = 'hidden' | 'count' | 'full'
++export const othersOf = (value: unknown): Others => (value === 'count' || value === 'full' ? value : 'hidden')
++/** The store key of a session's ticket. */
++export const ownKey = (sessionId: string) => `ticket:${sessionId}`
++/** The longest marker file name, in UTF-8 bytes, that common file systems hold. */
++export const MAX_NAME_BYTES = 255
++/** Whether `active-<ticket>` fits in a file name: a longer ticket can name no marker (lane A1-a, A7-a). */
++export function fitsName(ticket: string): boolean {
++  let bytes = MARKER_PREFIX.length
++  for (const char of ticket) {
++    const cp = char.codePointAt(0) ?? 0
++    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
++    if (bytes > MAX_NAME_BYTES) return false
++  }
++  return true
++}
++/** A stored ticket entry `{ ticket, at }`, or null when the value has another shape or a ticket no marker can name. */
++export function parseOwn(value: unknown): { ticket: string | null; at: number } | null {
++  if (value === null || typeof value !== 'object') return null
++  const { ticket, at } = value as { ticket?: unknown; at?: unknown }
++  if (!(ticket === null || (typeof ticket === 'string' && ticket !== '' && fitsName(ticket)))) return null
++  return typeof at === 'number' && Number.isFinite(at) ? { ticket, at } : null
++}
++/**
++ * skills-4zmj D2: the ticket a call of the shawarma skill names: the skill `shawarma` or
++ * `<plugin>:shawarma`, its arguments `plan <ticket> …` or `run <ticket> …`; else null.
++ */
++export function skillTicket(skill: unknown, args: unknown): string | null {
++  if (typeof skill !== 'string' || !(skill === 'shawarma' || skill.endsWith(':shawarma'))) return null
++  const named = /^(?:plan|run)\s+(\S+)/.exec(typeof args === 'string' ? args : '')
++  return named?.[1] ?? null
++}
++/** The ticket of a marker path `<tree>/.shawarma/active-<ticket>`, else null. */
++export function markerTicket(path: string): string | null {
++  const at = path.lastIndexOf('/')
++  return path.slice(0, at).endsWith('/.shawarma') ? ticketOf(path.slice(at + 1)) : null
++}
++
++/** One session's saved claims (s6qg Q4, before skills-4zmj): read only to age them out. */
+ export type Claimed = { trees: string[]; at: number }
+ /** Q4: a store entry untouched for this long is pruned. */
+ export const CLAIM_TTL_MS = 30 * 24 * 3600 * 1000
+@@ -73,7 +120,7 @@ export function parseClaimed(value: unknown): Claimed | null {
+ /**
+  * s6qg Q3: the absolute paths a Bash call changed, from its result's internal
+  * `bashEditDiff.changedFiles`; empty when the field is absent or has another
+- * shape, so a change in it only claims less.
++ * shape, so a change in it only takes fewer markers (skills-4zmj Q2).
+  */
+ export function changedFiles(result: unknown): string[] {
+   if (result === null || typeof result !== 'object') return []
+diff --git a/mods/shawarma-companion/hooks/register.tsx b/mods/shawarma-companion/hooks/register.tsx
+index 4e010d1..22d6d4f 100644
+--- a/mods/shawarma-companion/hooks/register.tsx
++++ b/mods/shawarma-companion/hooks/register.tsx
+@@ -3,9 +3,10 @@ import type { EngineInterface, FsEntry, Register, Timer } from 'claude-code'
+ 
+ import type { Snapshot } from '../types'
+ import {
+-  CLAIM_TTL_MS, MARKER_PREFIX, changedFiles, claimKey, pruneStart, clean, order, ownTree, parseClaimed, parentOf, decisionRows, parseDecisions, parseGitdir, parseMarker, parseTitle, parseWorktrees,
+-  MAX_ROWS, MAX_TREES, isInside, isStaleAt, labelOf, moreText, redSet, resolvePath, rowText, section, ticketOf, under,
++  CLAIM_TTL_MS, MARKER_PREFIX, NO_OWN, changedFiles, pruneStart, clean, order, ownTree, ownKey, othersOf, parseClaimed, parseOwn, parentOf, decisionRows, parseDecisions, parseGitdir, parseMarker, parseTitle, parseWorktrees,
++  MAX_ROWS, MAX_TREES, fitsName, isInside, isStaleAt, labelOf, markerTicket, moreText, redSet, resolvePath, rowText, section, skillTicket, ticketOf, under,
+ } from './model'
++import type { Others, Own } from './model'
+ 
+ const PANE = 'shawarma-companion'
+ /** One row per live marker, in drawing order (Q4). */
+@@ -15,71 +16,23 @@ const chosen = atom({ plugin: 'shawarma-companion', key: 'chosen' } as const, nu
+ /** Q6, round 2 N3: markers listed but not read, and worktrees not scanned: one dimmed more-row. */
+ const hiddenAtom = atom({ plugin: 'shawarma-companion', key: 'hidden' } as const, { markers: 0, trees: 0, others: 0, otherTickets: [] as string[] })
+ /**
+- * s6qg Q1: the tree roots this session claimed, as `git worktree list` (or the
+- * fallback) spells them. Claims only grow. Kept in `$.state` (a hot reload keeps
+- * it), in `lastClaims` (a `/clear` keeps the process), and in the store under
+- * the session id (a `--resume` starts a new process, Q4).
++ * skills-4zmj: the session's ticket (`Own`). Kept in `$.state` (a hot reload keeps it),
++ * in `own` (a `/clear` keeps the process, D5), and in the store under the session id
++ * (a `--resume` starts a new process).
+  */
+-const claimsAtom = atom({ plugin: 'shawarma-companion', key: 'claims' } as const, [])
+-/** The claims last written, kept across a `/clear` in the same process (Q4). */
+-let lastClaims: readonly string[] = []
+-/** The session id the store last held these claims for: a `/clear` changes the id, so the next claim writes again. */
+-let storedFor: string | null = null
+-/** How many trees the last write that landed for `storedFor` held (lane 3a F6). */
+-let storedCount = 0
+-/** N2: a store write was given up on and may land later: each claim reads the entry back and rewrites a short one. */
+-let isStoreUncertain = false
++const ownAtom = atom({ plugin: 'shawarma-companion', key: 'own' } as const, NO_OWN)
++let own: Own = NO_OWN
++/** Whether a skill call, a write or a restore set the ticket in this process: the store then never overrides it (lane X2). */
++let isOwnSet = false
++/** Whether `own` was read back from `$.state` since this module loaded (a hot reload). */
++let isOwnLoaded = false
++/** The session id and the value the store last took for it (JSON); null when a write is owed. */
++let stored: { id: string; value: string } | null = null
+ /**
+- * The session id whose stored claims were read in (Q4). Set only once that read
+- * succeeded: until then the store is not written for that id, so a failed read
+- * never overwrites what a resumed session had (lane A9c).
++ * The session id whose stored ticket was read in. Set only once that read succeeded: until then
++ * the store is not written for that id, so a failed read never overwrites what a resumed session had.
+  */
+ let restoredFor: string | null = null
+-/**
+- * Q3, lane A9a: the folders of the last MAX_FOLDERS paths this session's tools
+- * wrote. Each refresh places them again against the trees it lists, so a write
+- * into a worktree git did not list yet (made in the same turn) claims it once
+- * listed.
+- */
+-const folders: string[] = []
+-export const MAX_FOLDERS = 64
+-/**
+- * Lane round 2 B4a2: every folder and call span of the current main turn, kept
+- * until that turn's end refresh has placed them against a fresh worktree list,
+- * at most MAX_TURN each; the last MAX_FOLDERS and MAX_WINDOWS carry over.
+- */
+-const turnFolders: string[] = []
+-const turnWindows: { from: number; to: number }[] = []
+-export const MAX_TURN = 4096
+-/** Lane round 2 B2e: a marker this close to a call span counts as written in it (file times rounded to the second, clock skew). */
+-export const WINDOW_SLACK_MS = 2_000
+-/**
+- * s6qg D1: the time spans of this session's last MAX_WINDOWS writing tool calls,
+- * main session and subagents. A marker whose time falls in one claims its tree,
+- * whatever tool wrote it (a Bash write into another worktree is in no
+- * changed-files list: probed).
+- */
+-const windows: { from: number; to: number }[] = []
+-export const MAX_WINDOWS = 64
+-/**
+- * skills-5w5c: the spans of the writing calls the engine has not ended or
+- * abandoned, main session and subagents. Nothing evicts one from this set: the
+- * call's end removes it, before anything it awaits, and so does `next.signal`
+- * aborting (an interrupt, a hook above answering first, this hook out of
+- * budget). So a turn end or newer calls cannot drop the span of a call still
+- * running. `windows` and `turnWindows` hold the same span object, as before, so
+- * the call's end closes it there too; a span whose end is not recorded (an
+- * abandoned call, or a failed end-time clock read) stays open there until
+- * evicted (skills-blde).
+- */
+-const openWindows = new Set<{ from: number; to: number }>()
+-/**
+- * Lane round 3 C3: the marker paths of the last listing. Only a marker absent
+- * from it whose time falls in a call span claims its tree, so another session's
+- * rewrites of its own marker during this session's calls claim nothing. Null
+- * until the first listing since load.
+- */
+-let lastSeen: Set<string> | null = null
+ /** The main session's working directory, last read outside a subagent's hook (lane A9g). */
+ let mainCwd: string | null = null
+ /**
+@@ -91,27 +44,9 @@ let mainCwd: string | null = null
+  * found before (W3-R1, W3-R3).
+  */
+ let isCwdLost = false
+-/**
+- * s6qg S1: a written folder in no tree as written (a Write spelled through a
+- * link, `/tmp/…` for `/private/tmp/…`) has its real path asked, at most this many
+- * folders per refresh, each answer kept until the turn ends; past the cap, or
+- * with no answer in RUN_MS, it claims nothing that refresh.
+- */
+-export const MAX_RESOLVE = 8
+-/** Per folder, its real path or null, asked this turn (cleared with `worktrees`). */
+-const folderReals = new Map<string, string | null>()
+ /** Q4: at most this many other store keys are examined per session id. */
+ export const MAX_PRUNE = 100
+ 
+-/** `items` as a list holding each once, the last MAX newest, after appending `more`. */
+-function remember<T>(list: T[], more: readonly T[], max: number, same: (a: T, b: T) => boolean): void {
+-  for (const one of more) {
+-    const at = list.findIndex(other => same(other, one))
+-    if (at !== -1) list.splice(at, 1)
+-    list.push(one)
+-  }
+-  if (list.length > max) list.splice(0, list.length - max)
+-}
+ /**
+  * The check's signature (round 2 N4): the markers that would be drawn, from
+  * the listings, plus the hidden counts. A hidden marker rewritten while it
+@@ -216,84 +151,63 @@ let check: Timer | null = null
+ /** Set from `options.band` at register: the check runs only while a row can be drawn. */
+ let isBandOn = false
+ 
++/** The session's ticket, read back from `$.state` once per module load (a hot reload keeps the state). */
++async function ownNow($: EngineInterface): Promise<Own> {
++  if (!isOwnLoaded) {
++    own = await read($, ownAtom).catch(() => own)
++    isOwnLoaded = true
++  }
++  return own
++}
++
++/** Sets the session's ticket in the module and in `$.state`; the next refresh stores it. */
++async function setOwn($: EngineInterface, next: Own): Promise<void> {
++  await ownNow($)
++  own = next
++  isOwnSet = true
++  await update($, ownAtom, () => next).catch(() => undefined)
++}
++
+ /**
+- * s6qg Q1, Q3, Q4: the trees this session claims now: those already claimed;
+- * the trees holding the main session's working directory and the project root;
+- * the trees of the recent written folders, placed against `trees` now; and the
+- * trees of the listed markers whose time falls in one of this session's writing
+- * calls (D1). Written to `$.state` by merging (two refreshes can run at once:
+- * lane A9e), and to the store when they changed or the session id did, once the
+- * stored claims for that id were read in. A failed call claims less, never throws.
++ * skills-4zmj: the ticket after this refresh, then the store. A resumed session reads its stored
++ * ticket in once (`restore`). While armed: a ticket whose marker is listed stops the watch (lane X1);
++ * else the first marker the session's own calls wrote (`wrote`, in order) that is listed now sets
++ * the ticket (Q2, step 3 of the ticket; a deleted marker or one outside the scanned trees is not
++ * listed: lane X3, A3b). The store is written when the ticket or the id changed. Never throws.
+  */
+-async function claim($: EngineInterface, trees: Trees, found: readonly Found[], isSub = false): Promise<Set<string>> {
+-  // F8: an id that is not a non-empty string is no id (no shared `claims:undefined` key).
+-  const asked0 = await bounded($, $.session.id()).catch(() => null)
+-  const id = typeof asked0 === 'string' && asked0 !== '' ? asked0 : null
++async function settle($: EngineInterface, found: readonly Found[], wrote: readonly string[]): Promise<Own> {
++  const asked = await bounded($, $.session.id()).catch(() => null)
++  const id = typeof asked === 'string' && asked !== '' ? asked : null
+   if (id !== null && id !== restoredFor) {
+     await restore($, id).then(() => { restoredFor = id }, (err: unknown) =>
+       $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' }))
+   }
+-  const held = new Set([...lastClaims, ...(await read($, claimsAtom))])
+-  const before = held.size
+-  // B7f: a subagent's hook reads its own cwd: with no main cwd known yet, the root alone.
+-  const cwd = mainCwd ?? (isSub ? null : await bounded($, $.session.cwd()).catch(() => null))
+-  const root = await bounded($, $.session.root()).catch(() => null)
+-  // S1: the engine gives the cwd and the root as real paths (probed): placed as written, else against each root's real path (B7a).
+-  for (const path of [cwd, root]) {
+-    const tree = path === null ? null : byReal(trees, path) ?? ownTree(path, trees.roots)
+-    if (tree !== null) held.add(tree)
++  const now0 = await ownNow($)
++  if (now0.isArmed) {
++    const listed = new Set(found.map(one => one.ticket))
++    const taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket : wrote.find(one => listed.has(one))
++    if (taken !== undefined) await setOwn($, { ticket: taken, isArmed: false })
+   }
+-  const realRoots = trees.roots.map(one => ({ root: one, real: trees.reals.get(one) ?? one }))
+-  let asked = 0
+-  for (const folder of new Set([...folders, ...turnFolders])) {
+-    const tree = ownTree(folder, trees.roots)
+-    if (tree !== null) held.add(tree)
+-    // A9a: a folder under a root that git may not list yet is placed again next refresh; one in no tree, through its real path.
+-    if (tree !== null || trees.roots.length === 0) continue
+-    if (!folderReals.has(folder)) {
+-      if (asked >= MAX_RESOLVE) continue
+-      asked += 1
+-      folderReals.set(folder, await realOf($, folder))
+-    }
+-    const real = folderReals.get(folder) ?? null
+-    const hit = real === null ? undefined
+-      : realRoots.filter(one => isInside(one.real, real)).sort((a, b) => b.real.length - a.real.length)[0]
+-    if (hit !== undefined) held.add(hit.root)
+-  }
+-  const spans = [...windows, ...turnWindows, ...openWindows]
+-  const seen = lastSeen
+-  const pathOf = (one: Found) => under(one.root, `.shawarma/${MARKER_PREFIX}${one.ticket}`)
+-  for (const one of found) {
+-    if (seen === null || seen.has(pathOf(one))) continue
+-    if (spans.some(span => one.at >= span.from - WINDOW_SLACK_MS && one.at <= span.to + WINDOW_SLACK_MS)) held.add(one.root)
++  const mine = own
++  const value = JSON.stringify(mine.ticket)
++  // A session with no ticket that never had one stores nothing (as 0.3.x stored no claims for a session in no tree).
++  const isBlank = mine.ticket === null && stored?.id !== id
++  if (id === null || id !== restoredFor || isBlank || (stored?.id === id && stored.value === value)) return mine
++  const at = await $.clock.now()
++  const key = ownKey(id)
++  // A conditional write: one given up on that lands after a newer one is refused, as the version moved.
++  const write = async () => {
++    const held = await $.store.get(key, { isVersioned: true })
++    return $.store.set(key, { ticket: mine.ticket, at }, { ifVersion: held.version })
+   }
+-  lastSeen = new Set(found.map(pathOf))
+-  // F6: the entry is rewritten until a write holding every claim has landed (writes may land out of order).
+-  let isShort = false
+-  if (isStoreUncertain && id !== null && id === restoredFor && id === storedFor) {
+-    const back = await within($, $.store.get(claimKey(id)))
+-    const entry = back.kind === 'ok' ? parseClaimed(back.value) : null
+-    isShort = back.kind === 'ok' && (entry === null || lastClaims.some(tree => !entry.trees.includes(tree)))
+-  }
+-  if (!isShort && held.size === before && (id === null || (id === storedFor && storedCount === lastClaims.length))) return held
+-  const all = await update($, claimsAtom, prev => [...new Set([...(prev ?? []), ...held])])
+-  lastClaims = [...new Set([...lastClaims, ...all])]
+-  // F8: a session that claimed no tree writes no entry.
+-  if (id !== null && id === restoredFor && lastClaims.length > 0) {
+-    const now = await $.clock.now()
+-    const trees = [...lastClaims]
+-    // The write that lands last is what the store holds: its size, so a smaller one landing late is written again.
+-    await bounded($, $.store.set(claimKey(id), { trees, at: now })).then(() => {
+-      storedFor = id
+-      storedCount = trees.length
+-    }, (err: unknown) => {
+-      // N2: a write given up on may still land later: the next claim writes the whole list again, and later ones check.
+-      storedFor = null
+-      isStoreUncertain = true
+-      $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' })
+-    })
+-  }
+-  return new Set(lastClaims)
++  await bounded($, write()).then(out => {
++    // Refused: another write landed between the read and this one; the next refresh writes again.
++    stored = out.isSet ? { id, value } : null
++  }, (err: unknown) => {
++    stored = null
++    $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' })
++  })
++  return mine
+ }
+ 
+ /** The root whose real path holds the real path `path`, the longest, else null (B7a). */
+@@ -307,23 +221,22 @@ function byReal(trees: Trees, path: string): string | null {
+ }
+ 
+ /**
+- * Q4: the claims stored for `id` (a `--resume`) read in, then the other
+- * `claims:` entries pruned (`prune`). Throws when the read of `id`'s entry fails.
++ * The ticket stored for `id` read in when this process has none from a skill call or a write
++ * (a `--resume`), then the other entries pruned (`prune`). Throws when the read of `id`'s entry fails.
+  */
+ async function restore($: EngineInterface, id: string): Promise<void> {
+   const now = await $.clock.now()
+-  const mine = parseClaimed(await bounded($, $.store.get(claimKey(id))))
+-  if (mine !== null) {
+-    const all = await update($, claimsAtom, prev => [...new Set([...(prev ?? []), ...lastClaims, ...mine.trees])])
+-    lastClaims = all
+-  }
++  const mine = parseOwn(await bounded($, $.store.get(ownKey(id))))
++  const held = await ownNow($)
++  // A resumed session watches again until its ticket's marker is listed (Q3: only the ticket is stored).
++  if (mine !== null && !isOwnSet && held.ticket === null) await setOwn($, { ticket: mine.ticket, isArmed: true })
+   await prune($, id, now)
+ }
+ 
+ /**
+- * Q4, skills-bnbu Q1, Q2: at most MAX_PRUNE other `claims:` entries examined,
+- * from `pruneStart(id)`, wrapping: one untouched for 30 days, dated in the
+- * future, or malformed, deleted. The whole pass (key list, reads, deletes)
++ * Q4, skills-bnbu Q1, Q2: at most MAX_PRUNE other `ticket:` entries, and `claims:` entries
++ * left by 0.3.x (skills-4zmj Q3), examined, from `pruneStart(id)`, wrapping: one untouched
++ * for 30 days, dated in the future, or malformed, deleted. The whole pass (key list, reads, deletes)
+  * ends RUN_MS after it starts, when the engine's timer fires; a read that
+  * fails or answers none skips its entry; a call still running at the deadline
+  * ends the pass, and a delete given up on may still land. Never throws.
+@@ -340,7 +253,7 @@ async function prune($: EngineInterface, id: string, now: number): Promise<void>
+     const listed = await race($.store.keys())
+     if (listed.kind !== 'ok' || !Array.isArray(listed.value)) return
+     const keys = listed.value.filter((key): key is string =>
+-      typeof key === 'string' && key.startsWith('claims:') && key !== claimKey(id))
++      typeof key === 'string' && (key.startsWith('claims:') || key.startsWith('ticket:')) && key !== ownKey(id))
+     const start = pruneStart(id, keys.length)
+     for (let i = 0; i < Math.min(keys.length, MAX_PRUNE); i++) {
+       const key = keys[(start + i) % keys.length] as string
+@@ -349,7 +262,7 @@ async function prune($: EngineInterface, id: string, now: number): Promise<void>
+       if (read.kind === 'late') return
+       // A key listed but unset reads as `undefined`: nothing to delete, and a fault answering none spares a live entry.
+       if (read.kind === 'failed' || read.value === undefined) continue
+-      const entry = parseClaimed(read.value)
++      const entry = key.startsWith('ticket:') ? parseOwn(read.value) : parseClaimed(read.value)
+       if (entry === null || now - entry.at > CLAIM_TTL_MS || entry.at > now + CLAIM_TTL_MS) {
+         if ((await race($.store.delete(key))).kind === 'late') return
+       }
+@@ -561,11 +474,10 @@ async function rowOf($: EngineInterface, list: Lister, found: { root: string; ti
+   return { ...base, title: title ?? dirName, step: parsed.step, planDir: dir, planAt, decisionsAt, decisions }
+ }
+ 
+-/** The trees scanned: the own tree first, then the claimed trees (lane 3a F4), at most MAX_TREES (Q6); how many were left out. */
++/** The trees scanned: the own tree first, at most MAX_TREES (Q6); how many were left out. */
+ function scanned(trees: Trees): { roots: string[]; left: number } {
+-  const claimed = new Set(lastClaims)
+   const rest = trees.roots.filter(root => root !== trees.own)
+-  const all = [...(trees.own === null ? [] : [trees.own]), ...rest.filter(root => claimed.has(root)), ...rest.filter(root => !claimed.has(root))]
++  const all = [...(trees.own === null ? [] : [trees.own]), ...rest]
+   return { roots: all.slice(0, MAX_TREES), left: Math.max(0, all.length - MAX_TREES) }
+ }
+ 
+@@ -574,15 +486,20 @@ const keyOf = (one: { root: string; ticket: string; at: number }) => `${under(on
+ /** A listed marker: its tree root, its ticket and its time. */
+ type Found = { root: string; ticket: string; at: number }
+ /**
+- * The markers to draw, in order, and the signature the check compares (N4):
+- * only markers of claimed trees are drawn (s6qg Q1); the others are counted.
++ * The markers to draw, in order, and the signature the check compares (N4): the
++ * session's ticket's markers, then, with `others` full, every other marker; with
++ * `others` count, the others are counted; hidden, they are left out (skills-4zmj).
+  */
+-function pick(found: Found[], trees: Trees, left: number, claims: ReadonlySet<string>): { picked: Found[]; others: Found[];
+-  signature: string } {
+-  const mine = found.filter(one => claims.has(one.root))
+-  const others = found.filter(one => !claims.has(one.root))
+-  const picked = order(mine.map(one => ({ ...one, tree: one.root, since: one.at })), trees.own).slice(0, MAX_ROWS)
+-  return { picked, others, signature: `${picked.map(keyOf).join('\n')}\n#${mine.length - picked.length}\n#${left}\n#${others.length}` }
++function pick(found: Found[], trees: Trees, left: number, ticket: string | null, others: Others): { picked: Found[]; others: Found[];
++  signature: string; shown: number } {
++  const ordered = (list: Found[]) => order(list.map(one => ({ ...one, tree: one.root, since: one.at })), trees.own)
++  const mine = found.filter(one => ticket !== null && one.ticket === ticket)
++  const rest = found.filter(one => ticket === null || one.ticket !== ticket)
++  const shown = others === 'full' ? [...ordered(mine), ...ordered(rest)] : ordered(mine)
++  const counted = others === 'count' ? rest : []
++  const picked = shown.slice(0, MAX_ROWS)
++  return { picked, others: counted, shown: shown.length,
++    signature: `${picked.map(keyOf).join('\n')}\n#${shown.length - picked.length}\n#${left}\n#${counted.length}` }
+ }
+ 
+ /** cm2l Q1: the problem a row reads when its marker, plan dir or plan files fail to read. */
+@@ -594,18 +511,16 @@ export const UNREAD = 'could not be read'
+  * counted (Q6). A row whose files fail to read is drawn as an UNREAD problem
+  * row: its ticket, nothing it would have read (cm2l Q1).
+  */
+-async function snapshot($: EngineInterface, trees: Trees, list: Lister, isSub = false, mark: { isPlaced: boolean } = { isPlaced: false }): Promise<{ rows: Snapshot[];
++async function snapshot($: EngineInterface, trees: Trees, list: Lister, wrote: readonly string[] = []): Promise<{ rows: Snapshot[];
+   hidden: { markers: number; trees: number; others: number; otherTickets: string[] }; listed: string; scan: Scan }> {
+   const scan = scanned(trees)
+   const answered = new Set<string>()
+   const found = await markersOf(list, scan.roots, answered)
+-  const claims = await claim($, trees, found, isSub)
+-  // W3-R6: placed once the claim has run against a git list, even if a later step (the context figure) throws.
+-  mark.isPlaced = trees.isFromGit === true
+-  const { picked, others, signature: listed } = pick(found, trees, scan.left, claims)
++  const mine = await settle($, found, wrote)
++  const { picked, others, shown, signature: listed } = pick(found, trees, scan.left, mine.ticket, othersMode)
+   const pathOf = (one: Found) => under(one.root, `.shawarma/${MARKER_PREFIX}${one.ticket}`)
+   const facts: Scan = { status: 'ok', trees: answered, paths: new Set(found.map(pathOf)) }
+-  const hidden = { markers: found.length - others.length - picked.length, trees: scan.left, others: others.length,
++  const hidden = { markers: shown - picked.length, trees: scan.left, others: others.length,
+     otherTickets: [...new Set(others.map(one => one.ticket))].sort().slice(0, MAX_ROWS) }
+   for (const marker of realDirs.keys()) if (!facts.paths.has(marker)) realDirs.delete(marker)
+   for (const marker of lateDirs.keys()) if (!facts.paths.has(marker)) lateDirs.delete(marker)
+@@ -641,15 +556,15 @@ async function readMainCwd($: EngineInterface): Promise<void> {
+ /**
+  * Never throws: a failed discovery or pass draws nothing, and a row whose files fail to read is drawn as
+  * `could not be read`, never with a value read earlier.
+- * Returns true only when this refresh's claim placed the session's folders against a git list (W3-R5, W3-R6).
++ * `wrote`: the tickets of the markers this session's call just wrote, in order (skills-4zmj).
+  */
+-async function refresh($: EngineInterface, trees: Trees | null = null, list: Lister = lister($), isSub = false): Promise<boolean> {
+-  const mark = { isPlaced: false }
++async function refresh($: EngineInterface, trees: Trees | null = null, list: Lister = lister($), isSub = false,
++  wrote: readonly string[] = []): Promise<void> {
+   const next = await (async () => {
+     const at = trees ?? (await discover($, isSub))
+     if (isCwdLost) throw new Error('working directory not read')
+     lastTrees = at
+-    return snapshot($, at, list, isSub, mark)
++    return snapshot($, at, list, wrote)
+   })().catch((err: unknown) => {
+     $.ui.log(`shawarma-companion: ${String(err)}`, { to: 'debug' })
+     return { rows: [] as Snapshot[], hidden: { markers: 0, trees: 0, others: 0, otherTickets: [] as string[] }, listed: null,
+@@ -662,7 +577,6 @@ async function refresh($: EngineInterface, trees: Trees | null = null, list: Lis
+   // cm2l Q3: a failed refresh while the check runs keeps it running, so the rows come back once the error clears.
+   watch($, next.rows.length > 0 || moreText(next.hidden.markers, next.hidden.trees, next.hidden.others) !== null
+     || (next.scan.status === 'failed' && check !== null))
+-  return mark.isPlaced
+ }
+ 
+ /** cm2l Q3: a check that throws acts as a failed refresh: no rows, no counts, the scan failed; the check goes on. */
+@@ -708,13 +622,13 @@ async function stale($: EngineInterface): Promise<void> {
+   const trees = lastTrees
+   const list = lister($)
+   const scan = scanned(trees)
+-  // A9i: the timer reads the session's own directory; a `/cd` with no tool call is claimed here.
++  // A9i: the timer reads the session's own directory; a `/cd` with no tool call moves the own tree here.
+   await readMainCwd($)
+   // W3-R3: the check's own read lost empties the band now, not at the next tick.
+   if (isCwdLost) { await refresh($); return }
+   const found = await markersOf(list, scan.roots)
+-  const claims = await claim($, trees, found)
+-  let isChanged = lastListed === null || pick(found, trees, scan.left, claims).signature !== lastListed
++  const mine = await settle($, found, [])
++  let isChanged = lastListed === null || pick(found, trees, scan.left, mine.ticket, othersMode).signature !== lastListed
+   for (const row of rows) {
+     if (isChanged) break
+     // cm2l Q2: a row that could not be read is read again each pass, for as long as it fails; so is a plan dir that did
+@@ -758,13 +672,25 @@ function keysOf(rows: readonly Snapshot[]): string[] {
+   return rows.map((row, i) => (rows.filter(other => other.ticket === row.ticket).length > 1 ? `row:${row.ticket}:${i}` : `row:${row.ticket}`))
+ }
+ 
++/** skills-4zmj Q1: the `others` setting, read at register. */
++let othersMode: Others = 'hidden'
++
++/** skills-4zmj D1, D2: a main-session call of the shawarma skill naming a ticket sets it and arms the next write. */
++async function onSkill($: EngineInterface, skill: unknown, args: unknown): Promise<boolean> {
++  const ticket = skillTicket(skill, args)
++  if (ticket === null) return false
++  // A name longer than a file name can be names no marker: the session waits for its own write, storing no long text.
++  await setOwn($, { ticket: fitsName(ticket) ? ticket : null, isArmed: true })
++  return true
++}
++
+ export const register: Register = (on, options) => {
+   isBandOn = options.band === true
++  othersMode = othersOf(options.others)
+   on('session.start', async ($, e, next) => {
+     worktrees.clear()
+     lateDirs.clear()
+-    folderReals.clear()
+-    storedFor = null
++    stored = null
+     restoredFor = null
+     mainCwd = e.cwd
+     isCwdLost = false
+@@ -781,54 +707,44 @@ export const register: Register = (on, options) => {
+   })
+ 
+   on('tool.call', async ($, e, next) => {
++    const isMain = (e as { agentId?: unknown }).agentId === undefined
++    if (e.tool === 'Skill') {
++      // D1, D3: the Skill tool's input names the skill and its arguments (spike Q2).
++      const input = e as { skill?: unknown; args?: unknown }
++      const isSet = isMain && await onSkill($, input.skill, input.args).catch(() => false)
++      const result = await next(e)
++      if (isSet) await refresh($, null, lister($))
++      return result
++    }
+     if (!WRITERS.has(e.tool)) return next(e)
+     // The hook's own cwd: a subagent's in a subagent's call (d.ts `$.session.cwd`), for its relative paths.
+     const cwd = await bounded($, $.session.cwd()).catch(() => null)
+-    // Lane 3a F1, F2: the span is open while the call runs, so a refresh during it (the 15 s check, a parallel
+-    // call) already counts a marker the call writes.
+-    const span = { from: await $.clock.now(), to: Number.POSITIVE_INFINITY }
+-    remember(windows, [span], MAX_WINDOWS, () => false)
+-    remember(turnWindows, [span], MAX_TURN, () => false)
+-    openWindows.add(span)
+-    const release = () => { openWindows.delete(span) }
+-    if (next.signal.aborted) release()
+-    else next.signal.addEventListener('abort', release, { once: true })
+-    // N1: a closed span is remembered again as the newest, so a long call's span outlives newer calls and a turn end.
+-    const result = await next(e).finally(async () => {
+-      // skills-5w5c: released first, so a clock read that fails or never answers cannot keep it in openWindows.
+-      release()
+-      span.to = await $.clock.now()
+-      remember(windows, [span], MAX_WINDOWS, (a, b) => a === b)
+-      remember(turnWindows, [span], MAX_TURN, (a, b) => a === b)
+-    })
+-    const isMain = (e as { agentId?: unknown }).agentId === undefined
++    const result = await next(e)
+     if (isMain) await readMainCwd($)
+-    // Q3: a file tool's path (relative to the cwd read before the call) or a Bash call's changed files claim their trees.
++    // Q2 (skills-4zmj): the markers the call wrote by path: a file tool's path (relative to the cwd read
++    // before the call), or a Bash call's changed files. A call that failed wrote nothing of its own.
+     const input = e as { file_path?: unknown; notebook_path?: unknown }
+     const path = e.tool === 'NotebookEdit' ? input.notebook_path : e.tool === 'Bash' ? undefined : input.file_path
+     const paths = typeof path === 'string' && path !== '' && (path.startsWith('/') || cwd !== null) ? [resolvePath(cwd ?? '/', path)] : []
+-    // Lane finding 5: changed files are folded like a tool's path (`..`, `//`).
+     if (e.tool === 'Bash' && 'result' in result) paths.push(...changedFiles(result.result).map(one => resolvePath('/', one)))
+-    remember(folders, paths.map(parentOf), MAX_FOLDERS, (a, b) => a === b)
+-    remember(turnFolders, paths.map(parentOf), MAX_TURN, (a, b) => a === b)
+-    await refresh($, null, lister($), !isMain)
++    const isFailed = (result as { isError?: unknown }).isError === true
++    const wrote = isFailed ? [] : [...new Set(paths.map(markerTicket).filter((one): one is string => one !== null))]
++    await refresh($, null, lister($), !isMain, wrote)
+     return result
+   })
+ 
+   on('turn.complete', async ($, e, next) => {
+     worktrees.clear()
+     lateDirs.clear()
+-    folderReals.clear()
+     const isMain = (e as { agentId?: unknown }).agentId === undefined
+     if (isMain) await readMainCwd($)
+-    const isPlaced = await refresh($, null, lister($), !isMain)
+-    // B4a2: the main turn's end placed this turn's folders and spans against a fresh git list; the last 64 carry
+-    // over. C6b3: a turn end listed by the fallback (git failed) keeps them for the next turn. W3-R4, W3-R5: so does a
+-    // turn end whose own refresh placed nothing (its cwd read was lost), even if a 15 s check read the directory meanwhile.
+-    if (isMain && isPlaced) {
+-      turnFolders.splice(0)
+-      turnWindows.splice(0)
+-    }
++    await refresh($, null, lister($), !isMain)
++    return next(e)
++  })
++
++  // D3: a typed `/shawarma plan <ticket>` (or `/<plugin>:shawarma …`) arrives here with its arguments (spike Q1).
++  on('command.run', async ($, e, next) => {
++    if (await onSkill($, e.command, e.args).catch(() => false)) await refresh($, null, lister($))
+     return next(e)
+   })
+ 
+@@ -894,7 +810,7 @@ export const register: Register = (on, options) => {
+       const line = lastScan.status === 'none' ? 'No scan has run since the mod loaded.'
+         : more !== null ? `No row drawn: ${more}` : 'No shawarma marker in the last scan.'
+       const away = hidden.otherTickets ?? []
+-      return <Text dimColor>{clean(away.length === 0 ? line : `${line}\nIn other worktrees: ${away.map(one => clean(one)).join(', ')}`, true)}</Text>
++      return <Text dimColor>{clean(away.length === 0 ? line : `${line}\nOther runs: ${away.map(one => clean(one)).join(', ')}`, true)}</Text>
+     }
+     const row = picked ?? rows[0]!
+     // N2: the others with their labels, never called live.
+@@ -903,7 +819,7 @@ export const register: Register = (on, options) => {
+     const away = (await read($, hiddenAtom)).otherTickets ?? []
+     // B6d: each name with no line break, so a ticket cannot open a Markdown line of its own.
+     const lines2 = [...(others.length === 0 ? [] : [`Other tickets: ${others.map(one => clean(one)).join(', ')}`]),
+-      ...(away.length === 0 ? [] : [`In other worktrees: ${away.map(one => clean(one)).join(', ')}`])]
++      ...(away.length === 0 ? [] : [`Other runs: ${away.map(one => clean(one)).join(', ')}`])]
+     const header = lines2.length === 0 ? null : clean(lines2.join('\n'), true)
+     const label = labelOf(row)
+     const problemLine = (problem: string) => {
+diff --git a/mods/shawarma-companion/tests/band.test.tsx b/mods/shawarma-companion/tests/band.test.tsx
+index 5821490..317a382 100644
+--- a/mods/shawarma-companion/tests/band.test.tsx
++++ b/mods/shawarma-companion/tests/band.test.tsx
+@@ -50,12 +50,6 @@ type Git = { trees?: string[]; extra?: Record<string, string>; records?: string[
+   noRepo?: boolean; inits?: unknown[]; now?: number; links?: Record<string, string>; noReal?: boolean; hangStat?: string
+   /** s6qg: the project root (default: the cwd), the session id (default SESSION), the store's entries (shared with the test when given). */
+   root?: string | (() => string); id?: string | (() => string); store?: Map<string, unknown>
+-  /**
+-   * s6qg: the trees claimed before the test, seeded as this session's stored claims. Default `'all'`: every tree the
+-   * test names (git.trees, the records, each `.shawarma/` folder in the files), so a test written before s6qg still
+-   * reads every tree. `[]` claims none: only the cwd, the root and writes claim.
+-   */
+-  claimed?: string[] | 'all'
+   /** s6qg: the working directory `$.session.cwd()` answers, when it moves during the test (tool paths still resolve against `cwd`). */
+   cwdNow?: () => string
+   /** s6qg: what a Bash call's result carries as `bashEditDiff` (raw); default: `touch <abs>` answers `{ changedFiles: [<abs>] }`. */
+@@ -127,15 +121,19 @@ function world(on0: On, files: Files, cwd = ROOT, log: string[] = [], fail: Set<
+   on('session.root', () => (failing('root'), { value: pick(git.root, cwd) }))
+   on('session.id', () => (failing('id'), { value: pick(git.id, SESSION) }))
+   const store = git.store ?? new Map<string, unknown>()
+-  const seeded = git.claimed ?? 'all'
+-  const named = seeded !== 'all' ? seeded : [...new Set([
+-    ...(git.trees ?? [ROOT, WT]),
+-    ...(git.records ?? []).map(r => (r[0] ?? '').slice('worktree '.length)).filter(p => p.startsWith('/')),
+-    ...[...files.keys()].filter(k => k.includes('/.shawarma/')).map(k => k.slice(0, k.indexOf('/.shawarma/')) || '/'),
+-  ])]
+-  if (named.length > 0 && !store.has(`claims:${pick(git.id, SESSION)}`)) store.set(`claims:${pick(git.id, SESSION)}`, { trees: named, at: STARTED })
+-  on('store.get', (_$, e: any) => (failing('store'), fail.delete('store.get once') && (() => { throw new Error('store.get failed') })(), { value: store.get(e.key) }) as any)
+-  on('store.set', (_$, e: any) => (failing('store'), store.set(e.key, JSON.parse(JSON.stringify(e.value))), { value: undefined }) as any)
++  // skills-4zmj: each key's version, as the engine keeps it: a versioned read answers it beside the value, and a
++  // conditional write lands only while the key stands at that version. A test's own Map writes do not move it.
++  const versions = new Map<string, number>()
++  on('store.get', (_$, e: any) => (failing('store'), fail.delete('store.get once') && (() => { throw new Error('store.get failed') })(),
++    e.isVersioned === true ? { value: store.get(e.key), version: versions.get(e.key) ?? 0 } : { value: store.get(e.key) }) as any)
++  on('store.set', (_$, e: any) => {
++    failing('store')
++    const now = versions.get(e.key) ?? 0
++    if (e.ifVersion !== undefined && e.ifVersion !== now) return { value: { isSet: false, version: now } } as any
++    store.set(e.key, JSON.parse(JSON.stringify(e.value)))
++    versions.set(e.key, now + 1)
++    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: now + 1 } } as any
++  })
+   on('store.delete', (_$, e: any) => (store.delete(e.key), { value: undefined }) as any)
+   on('store.keys', () => ({ value: [...store.keys()] }) as any)
+   on('process.run', (_$, e) => {
+@@ -159,6 +157,8 @@ function world(on0: On, files: Files, cwd = ROOT, log: string[] = [], fail: Set<
+   on('session.start', () => ({ cwd }) as any)
+   on('turn.complete', () => ({ text: '' }))
+   on('command.register', (_$, e) => { failing('register'); log.push(`command ${e.name}`); return { value: undefined } as any })
++  // skills-4zmj: a slash command the mod hears but does not serve (`/strandic:shawarma plan …`) runs beneath it.
++  on('command.run', () => ({ text: '' }) as any)
+   on('ui.open', (_$, e) => { log.push(`open ${e.id}`); failing('open'); return { value: { isPlaced: true } } as any })
+   on('tool.call', (_$, e: any) => {
+     if (fail.has('cwd after call')) fail.add('cwd')
+@@ -225,7 +225,7 @@ async function bandText($: any): Promise<string | undefined> {
+   return (await ui.find({ type: 'Text' }))?.text
+ }
+ 
+-const ON = { band: true, pane: true, context: false }
++const ON = { band: true, pane: true, context: false, others: 'full' }
+ const SINCE = (_n: number) => 'since 14:01'
+ 
+ describe('band', () => {
+@@ -2447,408 +2447,495 @@ describe('review round 5 (R5, mutants)', () => {
+   })
+ })
+ 
+-describe('s6qg session-scoped rows', () => {
++describe('skills-4zmj: the session shows its own ticket', () => {
+   const at = (tree: string, ticket: string, when = STARTED + 5): [string, File] => [`${tree}/.shawarma/active-${ticket}`, { text: `${ticket}\ntrivial\n`, mtimeMs: when }]
+   const rows = async ($: any): Promise<string[]> =>
+     ((await (await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND }))
+       .findAll({ type: 'Text' })) as any[]).map(one => (one.text as string).replace(/ · since.*/, ''))
+-  const pane = async ($: any): Promise<string | undefined> => {
+-    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane',
+-      requestId: 'shawarma-companion', props: {} } as any)
+-    return (await ui.find({ type: 'Text' }))?.text
++  const paneText = async ($: any): Promise<string | undefined> => {
++    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
++    return (await ui.find({ type: 'Markdown' }))?.props.text ?? (await ui.find({ type: 'Text' }))?.text
+   }
+   const two = () => new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1')])
++  const HIDE = { band: true, pane: true, context: false, others: 'hidden' }
++  const COUNT = { ...HIDE, others: 'count' }
++  const FULL = { ...HIDE, others: 'full' }
++  const skill = ($: any, args: string, extra: Record<string, unknown> = {}) =>
++    $.tool.call({ tool: 'Skill', skill: 'strandic:shawarma', args, ...extra } as any)
++  const typed = ($: any, args: string, command = 'strandic:shawarma') => $.command.run({ command, args } as any)
++  const turnEnd = ($: any) => $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
++  const DAY = 24 * 3600 * 1000
+ 
+-  test('S1 Q1 an unclaimed tree\'s run folds into the more-row; the current tree\'s run is drawn', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++  test('T1 D3 a typed /strandic:shawarma plan <ticket>: that ticket\'s row only, in whatever tree holds it', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await typed($, 'plan wt-1 — and more words')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S2 Q1 only unclaimed runs: the more-row alone, and the pane says so', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(WT, 'wt-1'), at(WT, 'wt-2')]), ROOT, [], new Set(), { claimed: [] })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['2 runs in other worktrees'])
+-    expect(await pane($)).toBe('No row drawn: 2 runs in other worktrees\nIn other worktrees: wt-1, wt-2')
++  test('T2 D3 a Skill tool call run <ticket> (model or orchestrator): that ticket\'s row only', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'run wt-1')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S3 Q1 a cd into a worktree claims it; claims only grow: back in main, its run stays, labelled (Q2)', { options: ON }, async ($, on) => {
+-    let now = ROOT
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], cwdNow: () => now })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
+-    now = `${WT}/src`
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
+-    now = ROOT
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++  test('T3 D2 a skill named shawarma with no plugin prefix counts too', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await typed($, 'run wt-1', 'shawarma')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S4 Q1 the project root\'s tree is claimed (EnterWorktree, /cd); the cwd\'s tree is current (Q2)', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], root: WT })
++  test('T4 D1 a subagent\'s Skill call sets nothing', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'plan wt-1', { agentId: 'a1' })
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++    expect(await rows($)).toEqual([])
+   })
+ 
+-  test('S5 Q2 a cwd in no tree: the project root\'s tree is current', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [ROOT], root: WT, cwdNow: () => '/elsewhere', worktree: { exitCode: 0, stdout: render(recordsOf([ROOT, WT]), true) } })
++  test('T5 the last call wins: the session moves to another ticket and switches rows', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'plan wt-1')
++    await typed($, 'run main-1')
++    expect(await rows($)).toEqual(['main-1 · trivial'])
++  })
++
++  for (const args of ['retro', 'run', '', 'plan', 'review wt-1', '  ', 'retro then plan wt-2', '--plan main-1', ' plan main-1', '\nplan main-1', 'Plan main-1', 'planmain-1']) {
++    test(`T6 D2 a call whose arguments name no ticket (${JSON.stringify(args)}) leaves the ticket unchanged`, { options: HIDE }, async ($, on) => {
++      world(on, two())
++      await skill($, 'plan wt-1')
++      await skill($, args)
++      await typed($, args)
++      expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
++    })
++  }
++
++  for (const name of ['strandic:shawarma-companion', 'shawarmas', 'other:plan', 'shawarma-x']) {
++    test(`T7 D2 another skill or command (${name}) with plan <ticket> sets nothing`, { options: HIDE }, async ($, on) => {
++      world(on, two())
++      await $.tool.call({ tool: 'Skill', skill: name, args: 'plan wt-1' } as any)
++      await bash($, 'true')
++      expect(await rows($)).toEqual([])
++    })
++  }
++
++  test('T8 ticket step 2 the marker goes: the band shows nothing, the pane says no longer active', { options: HIDE }, async ($, on) => {
++    // The skill's `.shawarma/.gitignore` stays in the folder, so it still lists.
++    world(on, new Map([...two(), [`${WT}/.shawarma/.gitignore`, { text: '*\n', mtimeMs: 1 }] as [string, File]]))
++    await skill($, 'run wt-1')
++    await $.command.run({ command: 'shawarma-companion', args: '' } as any)
++    await bash($, `rm ${WT}/.shawarma/active-wt-1`)
++    expect(await rows($)).toEqual([])
++    expect(await paneText($)).toBe('wt-1: no longer active')
++  })
++
++  test('T9 rule 1 of the ticket: another session\'s marker in this session\'s own tree is hidden; its own write shows', { options: HIDE }, async ($, on) => {
++    world(on, new Map([at(ROOT, 'other-1', STARTED + 6)]))
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
++    expect(await rows($)).toEqual([])
++    await write($, `${ROOT}/.shawarma/active-mine-1`, 'mine-1\ntrivial\n')
++    expect(await rows($)).toEqual(['mine-1 · trivial'])
+   })
+ 
+-  test('S6 Q3 a Write anywhere in a worktree claims it', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
+-    await write($, `${WT}/src/a.ts`, 'x')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++  test('T10 rule 2 of the ticket: a marker another tree gets during this session\'s Bash call (no changed files) is not taken', { options: HIDE }, async ($, on) => {
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]))
++    await bash($, `mark ${WT} wt-7`)
++    expect(await rows($)).toEqual([])
+   })
+ 
+-  test('S7 Q3 a NotebookEdit claims its notebook_path\'s tree; a relative Write path resolves against the cwd', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(`${ROOT}/.worktrees/v`, 'v-1')]), ROOT, [], new Set(),
+-      { claimed: [], trees: [ROOT, WT, `${ROOT}/.worktrees/v`] })
+-    await $.tool.call({ tool: 'NotebookEdit', notebook_path: `${WT}/n.ipynb`, new_source: 'x' } as any)
+-    await write($, '.worktrees/v/b.ts', 'x')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: v-1 · trivial', 'other tree: wt-1 · trivial'])
++  test('T11 Q2 a Bash call whose changed files name a marker: the session takes it', { options: HIDE }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${WT}/.shawarma/active-wt-1`] } })
++    await bash($, 'true')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S8 Q3 a Bash call claims the trees of its changed files', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
+-    await bash($, `touch ${WT}/src/a.ts`)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++  test('T12 Q2 a changed file spelled with .. and //: folded before it is read as a marker', { options: HIDE }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${ROOT}/x/..//.worktrees/w/.shawarma/active-wt-1`] } })
++    await bash($, 'true')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  for (const [name, diff] of [['absent', undefined], ['null', null], ['a string', 'x'], ['changedFiles not a list', { changedFiles: `${WT}/a` }],
+-    ['relative paths', { changedFiles: ['.worktrees/w/a'] }], ['non-strings', { changedFiles: [1, null, { p: WT }] }]] as const) {
+-    test(`S9 Q3 a Bash result whose changed-files field is ${name}: no claim`, { options: ON }, async ($, on) => {
+-      world(on, two(), ROOT, [], new Set(), { claimed: [], bashDiff: diff })
++  for (const [name, diff] of [['absent', undefined], ['null', null], ['a string', 'x'], ['changedFiles not a list', { changedFiles: `${WT}/.shawarma/active-wt-1` }],
++    ['relative paths', { changedFiles: ['.worktrees/w/.shawarma/active-wt-1'] }], ['non-strings', { changedFiles: [1, null, { p: WT }] }]] as const) {
++    test(`T13 Q2 a Bash result whose changed-files field is ${name}: nothing taken`, { options: HIDE }, async ($, on) => {
++      world(on, two(), ROOT, [], new Set(), { bashDiff: diff })
+       await bash($, 'true')
+-      expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++      expect(await rows($)).toEqual([])
+     })
+   }
+ 
+-  test('S10 Q4 claims are saved under the session id; an unchanged claim writes nothing', { options: ON }, async ($, on) => {
+-    const store = new Map<string, unknown>()
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
+-    await write($, `${WT}/a`, 'x')
+-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, WT])
+-    expect((store.get(`claims:${SESSION}`) as any)?.at).toBe(STARTED + 120_000)
+-    store.set(`claims:${SESSION}`, { ...(store.get(`claims:${SESSION}`) as any), at: 7 })
+-    await bash($, 'true')
+-    expect((store.get(`claims:${SESSION}`) as any).at).toBe(7)
++  test('T14 Q2 a NotebookEdit or a relative Write of a marker path: taken; a Write that fails: not', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await write($, '.shawarma/active-x-1', 'x-1\ntrivial\n#fail')
++    expect(await rows($)).toEqual([])
++    await write($, '.worktrees/w/.shawarma/active-wt-1', 'wt-1\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S11 Q4 a resumed session (stored claims for its id) draws its worktree run at once', { options: ON }, async ($, on) => {
+-    const store = new Map<string, unknown>([[`claims:${SESSION}`, { trees: [WT], at: STARTED }]])
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++  test('T15 Q2 a Write of a file that is not a marker takes nothing', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await write($, `${WT}/.shawarma/notes`, 'x')
++    await write($, `${WT}/active-wt-1`, 'x')
++    await write($, `${WT}/.shawarma/active-`, 'x')
++    expect(await rows($)).toEqual([])
+   })
+ 
+-  test('S12 Q4 /clear: a new session id keeps the claims and saves them under the new id', { options: ON }, async ($, on) => {
+-    const store = new Map<string, unknown>()
+-    let id = 'before'
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store, id: () => id })
+-    await write($, `${WT}/a`, 'x')
+-    id = 'after'
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+-    expect((store.get('claims:after') as any)?.trees?.slice().sort()).toEqual([ROOT, WT])
++  test('T16 ticket step 3 an argument naming no marker: the first marker the session writes after the call is taken', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'plan https://tracker/x/42')
++    expect(await rows($)).toEqual([])
++    await write($, `${WT}/.shawarma/active-wt-2`, 'wt-2\ntrivial\n')
++    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-2 · trivial'])
+   })
+ 
+-  test('S13 Q4 store entries untouched for 30 days are pruned, newer and foreign keys kept, a malformed claims entry dropped', { options: ON }, async ($, on) => {
+-    const now = STARTED + 120_000
+-    const day = 24 * 3600 * 1000
+-    const store = new Map<string, unknown>([
+-      ['claims:old', { trees: [ROOT], at: now - 31 * day }], ['claims:young', { trees: [ROOT], at: now - 29 * day }],
+-      ['claims:bad', { trees: 'x', at: 1 }], ['other', { at: 0 }]])
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
+-    await bash($, 'true')
+-    expect([...store.keys()].sort()).toEqual(['claims:sess-1', 'claims:young', 'other'])
++  test('T17 ticket step 3 an argument naming a listed marker: a later write of another marker does not move the session', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'run wt-1')
++    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S14 Q4 a store that fails: the rows are still drawn from the cwd\'s claim', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(['store']), { claimed: [] })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++  test('T18 ticket step 3 a fresh plan: the ticket\'s own marker, written after the call, is the row; later writes elsewhere do not move it', { options: HIDE }, async ($, on) => {
++    world(on, new Map())
++    await skill($, 'plan new-1')
++    await write($, `${WT}/.shawarma/active-new-1`, 'new-1\ntrivial\n')
++    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: new-1 · trivial'])
+   })
+ 
+-  test('S15 Q1 a failing project-root call claims from the cwd alone', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(['root']), { claimed: [] })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++  test('T19 D4 the ticket\'s marker in two trees: both rows, the current tree first', { options: HIDE }, async ($, on) => {
++    world(on, new Map([at(ROOT, 'x-1', STARTED + 6), at(WT, 'x-1', STARTED + 9), at(WT, 'wt-1')]))
++    await skill($, 'run x-1')
++    expect(await rows($)).toEqual(['x-1 · trivial', 'other tree: x-1 · trivial'])
+   })
+ 
+-  test('S16 Q1 a run appearing in an unclaimed tree while idle: the more-row counts it within 15 s', { options: ON }, async ($, on) => {
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [] })
++  test('T20 Q1 others count: the other runs counted in one dimmed row, in this tree or another; the pane lists them', { options: COUNT }, async ($, on) => {
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(ROOT, 'main-2', STARTED + 7), at(WT, 'wt-1')]))
++    await skill($, 'run main-1')
++    expect(await rows($)).toEqual(['main-1 · trivial', '2 other runs'])
++    expect(await paneText($)).toBe('**main-1** · trivial\n\nOther runs: main-2, wt-1\n\nTrivial run: no brief.')
++  })
++
++  test('T21 Q1 others count, no ticket: the count row alone, and the pane says so', { options: COUNT }, async ($, on) => {
++    world(on, new Map([at(WT, 'wt-1'), at(WT, 'wt-2')]))
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial'])
+-    files.set(...at(WT, 'wt-9', STARTED + 60_000))
+-    await clock.advance(15_000)
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++    expect(await rows($)).toEqual(['2 other runs'])
++    expect(await paneText($)).toBe('No row drawn: 2 other runs\nOther runs: wt-1, wt-2')
+   })
+ 
+-  test('S17 S1 a Write spelled through a link claims the real tree, with one real-path stat', { options: ON }, async ($, on) => {
+-    const log: string[] = []
+-    world(on, two(), ROOT, log, new Set(), { claimed: [], links: { '/lnk': ROOT } })
+-    const n0 = log.length
+-    await write($, '/lnk/.worktrees/w/src/a.ts', 'x')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+-    expect(log.slice(n0).filter(line => line === 'stat /lnk/.worktrees/w/src resolve')).toHaveLength(1)
++  test('T22 Q1 others count: a ticket name holding a line break is drawn on one line in the pane', { options: COUNT }, async ($, on) => {
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), [`${WT}/.shawarma/active-x\n### Fake`, { text: 'x\ntrivial\n', mtimeMs: STARTED + 5 }]]))
++    await skill($, 'run main-1')
++    expect(await paneText($)).toBe('**main-1** · trivial\n\nOther runs: x ### Fake\n\nTrivial run: no brief.')
+   })
+ 
+-  test('S18 S1 a Bash call changing 30 files in 30 folders outside every tree: at most 8 real-path stats, no claim', { options: ON }, async ($, on) => {
+-    const log: string[] = []
+-    const changed = Array.from({ length: 30 }, (_, i) => `/scratch/d${i}/f`)
+-    world(on, two(), ROOT, log, new Set(), { claimed: [], bashDiff: { changedFiles: changed } })
+-    const n0 = log.length
+-    await bash($, 'true')
+-    expect(log.slice(n0).filter(line => line.startsWith('stat /scratch/'))).toHaveLength(8)
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++  test('T23 Q1 others full: every run a full row, the session\'s own first', { options: FULL }, async ($, on) => {
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(ROOT, 'main-2', STARTED + 7), at(WT, 'wt-1')]))
++    await skill($, 'run wt-1')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial', 'main-2 · trivial', 'main-1 · trivial'])
+   })
+ 
+-  test('S19 S1 a cwd and root in no tree (no repository): no real-path stat for them', { options: ON }, async ($, on) => {
+-    const log: string[] = []
+-    world(on, new Map(), '/plain', log, new Set(), { claimed: [], noRepo: true, worktree: 'reject', revparse: 'reject' })
+-    await bash($, 'true')
+-    const n0 = log.length
+-    await bash($, 'true')
+-    expect(log.slice(n0).filter(line => line.startsWith('stat /') && line.endsWith(' resolve'))).toEqual([])
++  test('T24 Q1 no setting given: the manifest default hides the other runs', async ($, on) => {
++    world(on, two())
++    await skill($, 'run main-1')
++    expect(await rows($)).toEqual(['main-1 · trivial'])
+   })
+ 
+-  test('S20 Q1 a steady unclaimed run: the 15 s check lists and reads nothing more (no refresh)', { options: ON }, async ($, on) => {
++  test('T25 Q1 others hidden, no ticket: nothing drawn, and the 15 s check does not run', { options: HIDE }, async ($, on) => {
+     const log: string[] = []
+-    const clock = world(on, two(), ROOT, log, new Set(), { claimed: [] })
++    const clock = world(on, two(), ROOT, log)
+     await bash($, 'true')
++    expect(await rows($)).toEqual([])
+     const n0 = log.length
+     await clock.advance(15_000)
+-    expect(log.slice(n0).filter(line => line.startsWith('read '))).toEqual([])
++    expect(log.slice(n0)).toEqual([])
+   })
+ 
+-  test('S21 Q4 session state emptied (a /clear that wipes it): the claims kept in the process still draw the run', { options: ON }, async ($, on) => {
+-    let isWiped = false
+-    world(on, two(), ROOT, [], new Set(), { claimed: [] })
+-    on('state.get', ($s: any, e: any, next: any) => (isWiped && e.key === 'claims' ? { value: { value: undefined, version: 0 } } : next(e)))
+-    await write($, `${WT}/a`, 'x')
+-    isWiped = true
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++  test('T26 Q1 others count: a run appearing in another tree while idle is counted within 15 s', { options: COUNT }, async ($, on) => {
++    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
++    const clock = world(on, files)
++    await skill($, 'run main-1')
++    expect(await rows($)).toEqual(['main-1 · trivial'])
++    files.set(...at(WT, 'wt-9', STARTED + 60_000))
++    await clock.advance(15_000)
++    expect(await rows($)).toEqual(['main-1 · trivial', '1 other run'])
+   })
+ 
+-  const turnEnd = ($: any) => $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-
+-  test('S22 lane A9a a worktree made in the turn, then its marker written: claimed once git lists it, at the turn end', { options: ON }, async ($, on) => {
+-    const NEW = `${ROOT}/.worktrees/n`
+-    const trees = [ROOT, WT]
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    world(on, files, ROOT, [], new Set(), { claimed: [], trees })
++  test('T27 Q3 the ticket is saved under the session id; an unchanged ticket writes nothing', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>()
++    world(on, two(), ROOT, [], new Set(), { store })
++    await skill($, 'run wt-1')
++    expect(store.get(`ticket:${SESSION}`)).toEqual({ ticket: 'wt-1', at: STARTED + 120_000 })
+     await bash($, 'true')
+-    trees.push(NEW)
+-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
+-    await turnEnd($)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
++    store.set(`ticket:${SESSION}`, { ticket: 'wt-1', at: 7 })
++    await bash($, 'true')
++    expect((store.get(`ticket:${SESSION}`) as any).at).toBe(7)
+   })
+ 
+-  test('S23 D1 a marker another tree gets during this session\'s Bash call (no changed-files list): claimed', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [] })
++  test('T28 Q3 a session that never had a ticket writes no store entry', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>()
++    world(on, two(), ROOT, [], new Set(), { store })
+     await bash($, 'true')
+-    await bash($, `mark ${WT} wt-7`)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
++    await turnEnd($)
++    expect([...store.keys()]).toEqual([])
+   })
+ 
+-  test('S24 lane A9c a failed read of the stored claims: nothing overwritten, read again next refresh', { options: ON }, async ($, on) => {
+-    const store = new Map<string, unknown>([[`claims:${SESSION}`, { trees: [WT], at: STARTED }]])
+-    world(on, two(), ROOT, [], new Set(['store.get once']), { claimed: [], store })
+-    await bash($, 'true')
+-    expect((store.get(`claims:${SESSION}`) as any).trees).toEqual([WT])
++  test('T29 Q3 a resumed session (a stored ticket for its id) draws its run at once', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'wt-1', at: STARTED }]])
++    world(on, two(), ROOT, [], new Set(), { store })
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+-    expect((store.get(`claims:${SESSION}`) as any).trees.slice().sort()).toEqual([ROOT, WT])
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S25 lane A9e two writes at once into two worktrees: both claimed', { options: ON }, async ($, on) => {
+-    const V = `${ROOT}/.worktrees/v`
+-    const store = new Map<string, unknown>()
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [], trees: [ROOT, WT, V], store })
+-    await Promise.all([write($, `${WT}/a`, 'x'), write($, `${V}/b`, 'x')])
++  test('T30 Q3 a fork (a new id; the parent\'s entry under another id): no row until its own marker write', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>([['ticket:parent', { ticket: 'wt-1', at: STARTED }]])
++    world(on, two(), ROOT, [], new Set(), { store, id: 'fork' })
+     await bash($, 'true')
+-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
++    expect(await rows($)).toEqual([])
++    await $.tool.call({ tool: 'Edit', file_path: `${WT}/.shawarma/active-wt-1`, old_string: 'trivial', new_string: 'trivial' } as any)
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S26 lane A9i a /cd with no tool call: the 15 s check claims the new root', { options: ON }, async ($, on) => {
+-    let root = ROOT
+-    const clock = world(on, two(), ROOT, [], new Set(), { claimed: [], root: () => root })
++  test('T31 D5 /clear: a new session id keeps the ticket and saves it under the new id', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>()
++    let id = 'before'
++    world(on, two(), ROOT, [], new Set(), { store, id: () => id })
++    await skill($, 'run wt-1')
++    id = 'after'
+     await bash($, 'true')
+-    root = WT
+-    await clock.advance(15_000)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
++    expect((store.get('ticket:after') as any)?.ticket).toBe('wt-1')
+   })
+ 
+-  test('S27 lane A9g a subagent\'s call reading its own cwd: the current tree stays the main session\'s', { options: ON }, async ($, on) => {
+-    let now = ROOT
+-    world(on, two(), ROOT, [], new Set(), { claimed: [WT], cwdNow: () => now })
++  test('T32 D5 session state emptied (a /clear that wipes it): the ticket kept in the process still draws the run', { options: HIDE }, async ($, on) => {
++    let isWiped = false
++    world(on, two())
++    on('state.get', ($s: any, e: any, next: any) => (isWiped && e.key === 'own' ? { value: { value: undefined, version: 0 } } : next(e)))
++    await skill($, 'run wt-1')
++    isWiped = true
+     await bash($, 'true')
+-    now = WT
+-    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S28 lane finding 5 a changed file spelled with .. and //: folded before placing', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], bashDiff: { changedFiles: [`${ROOT}/x/..//.worktrees/w/a`] } })
++  test('T33 Q3 a failed read of the stored ticket: nothing overwritten, read again next refresh', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'wt-1', at: STARTED }]])
++    world(on, two(), ROOT, [], new Set(['store.get once']), { store })
++    await write($, `${ROOT}/.shawarma/active-main-1`, 'main-1\ntrivial\n')
++    expect((store.get(`ticket:${SESSION}`) as any).ticket).toBe('wt-1')
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
++    expect((store.get(`ticket:${SESSION}`) as any).ticket).toBe('main-1')
+   })
+ 
+-  test('S29 Q4 followed: claims one session wrote are read by the next start under that id (a resume)', { options: ON }, async ($, on) => {
+-    const store = new Map<string, unknown>()
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
+-    await write($, `${WT}/a`, 'x')
+-    const saved = JSON.parse(JSON.stringify(store.get(`claims:${SESSION}`) ?? null))
+-    expect(saved?.trees?.slice().sort()).toEqual([ROOT, WT])
+-    expect(saved?.at).toBe(STARTED + 120_000)
++  test('T34 Q3 a store that fails: the rows are still drawn', { options: HIDE }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(['store']))
++    await skill($, 'run wt-1')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S30 Q4 prune: at most 100 other keys examined per id; an entry dated past now + 30 days deleted', { options: ON }, async ($, on) => {
++  test('T35 Q3 prune: ticket and 0.3.x claims entries untouched for 30 days, dated ahead, or malformed are deleted; young and foreign kept', { options: HIDE }, async ($, on) => {
+     const now = STARTED + 120_000
+-    const day = 24 * 3600 * 1000
+-    // skills-bnbu Q2: the pass starts at pruneStart('sess-1', 151) = 6; the future entry sits at 50, inside it from 0 or 6.
+-    const store = new Map<string, unknown>()
+-    for (let i = 0; i < 150; i++) {
+-      if (i === 50) store.set('claims:future', { trees: [ROOT], at: now + 31 * day })
+-      store.set(`claims:old-${String(i).padStart(3, '0')}`, { trees: [ROOT], at: now - 31 * day })
+-    }
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
++    const store = new Map<string, unknown>([
++      ['claims:old', { trees: [ROOT], at: now - 31 * DAY }], ['claims:young', { trees: [ROOT], at: now - 29 * DAY }],
++      ['claims:bad', { trees: 'x', at: 1 }], ['claims:ahead', { trees: [ROOT], at: now + 31 * DAY }],
++      ['ticket:old', { ticket: 'a', at: now - 31 * DAY }], ['ticket:young', { ticket: null, at: now - 29 * DAY }],
++      ['ticket:bad', { ticket: 3, at: now }], ['ticket:ahead', { ticket: 'a', at: now + 31 * DAY }],
++      ['ticket:long', { ticket: 'h'.repeat(300), at: now }],
++      ['other', { at: 0 }]])
++    world(on, two(), ROOT, [], new Set(), { store })
++    await skill($, 'run wt-1')
++    expect([...store.keys()].sort()).toEqual(['claims:young', 'other', 'ticket:sess-1', 'ticket:young'])
++  })
++
++  test('T36 lane B7a git spells the roots through a link; the cwd is real: its tree is current', { options: FULL }, async ($, on) => {
++    const L = '/lnk'
++    world(on, new Map([at(L, 'main-1', STARTED + 6), at(`${L}/.worktrees/w`, 'wt-1')]), WT, [], new Set(),
++      { trees: [L, `${L}/.worktrees/w`], links: { [L]: ROOT } })
+     await bash($, 'true')
+-    expect(store.has('claims:future')).toBe(false)
+-    expect([...store.keys()].filter(key => key.startsWith('claims:old-'))).toHaveLength(51)
++    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
+   })
+ 
+-  test('S31 ticket item 5 the pane lists the tickets in other worktrees under a drawn row', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-2'), at(WT, 'wt-1')]), ROOT, [], new Set(), { claimed: [] })
+-    await bash($, 'true')
+-    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
+-    expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('**main-1** · trivial\n\nIn other worktrees: wt-1, wt-2\n\nTrivial run: no brief.')
++  test('T37 lane B7f no main cwd yet, a subagent\'s call reading WT: WT is not current', { options: FULL }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(), { cwdNow: () => WT })
++    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
++    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S32 lane A9h a turn end racing a subagent\'s Write into another tree: both trees claimed', { options: ON }, async ($, on) => {
+-    const store = new Map<string, unknown>()
+-    const V = `${ROOT}/.worktrees/v`
++  test('T38 lane A9g a subagent\'s call reading its own cwd: the current tree stays the main session\'s', { options: FULL }, async ($, on) => {
+     let now = ROOT
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(),
+-      { claimed: [], trees: [ROOT, WT, V], store, cwdNow: () => now })
++    world(on, two(), ROOT, [], new Set(), { cwdNow: () => now })
+     await bash($, 'true')
+     now = WT
+-    await Promise.all([$.tool.call({ tool: 'Write', file_path: `${V}/b`, content: 'x', agentId: 'ag' } as any), turnEnd($)])
+-    now = ROOT
+-    await bash($, 'true')
+-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
++    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
++    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S33 lane B7a git spells the roots through a link; the cwd is real: its tree is claimed and current', { options: ON }, async ($, on) => {
+-    const L = '/lnk'
+-    world(on, new Map([at(L, 'main-1', STARTED + 6), at(`${L}/.worktrees/w`, 'wt-1')]), WT, [], new Set(),
+-      { claimed: [], trees: [L, `${L}/.worktrees/w`], links: { [L]: ROOT } })
++  test('T39 a cd into a worktree makes it current; back in main, main is current again', { options: FULL }, async ($, on) => {
++    let now = ROOT
++    world(on, two(), ROOT, [], new Set(), { cwdNow: () => now })
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['wt-1 · trivial', '1 run in another worktree'])
++    now = `${WT}/src`
++    await bash($, 'true')
++    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
++    now = ROOT
++    await bash($, 'true')
++    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S34 lane B4a2 a worktree made in the turn, its marker written, then 70 writes elsewhere: claimed at the turn end', { options: ON }, async ($, on) => {
+-    const NEW = `${ROOT}/.worktrees/n`
+-    const trees = [ROOT, WT]
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], trees })
++  test('T40 a cwd in no tree: the project root\'s tree is current', { options: FULL }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(), { root: WT, cwdNow: () => '/elsewhere', worktree: { exitCode: 0, stdout: render(recordsOf([ROOT, WT]), true) } })
+     await bash($, 'true')
+-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
+-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1, agentId: 'a1' } as any)
+-    for (let i = 0; i < 70; i++) await write($, `${ROOT}/src/d${i}/f.ts`, 'x')
+-    trees.push(NEW)
+-    await turnEnd($)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
++    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
+   })
+ 
+-  test('S35 lane B2e a marker dated 1.5 s before the call (file times in whole seconds): claimed', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [] })
++  test('T41 a cwd and root in no tree (no repository): no real-path stat for them', { options: HIDE }, async ($, on) => {
++    const log: string[] = []
++    world(on, new Map(), '/plain', log, new Set(), { noRepo: true, worktree: 'reject', revparse: 'reject' })
+     await bash($, 'true')
+-    await bash($, `mark ${WT} wt-7 -1500`)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
++    const n0 = log.length
++    await bash($, 'true')
++    expect(log.slice(n0).filter(line => line.startsWith('stat /') && line.endsWith(' resolve'))).toEqual([])
+   })
+ 
+-  test('S36 D1 a marker dated 2.5 s after the call: not claimed by the window', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [] })
+-    await bash($, 'true')
+-    await bash($, `mark ${WT} wt-7 2500`)
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++  test('T42 others count: a steady other run: the 15 s check lists and reads nothing more (no refresh)', { options: COUNT }, async ($, on) => {
++    const log: string[] = []
++    const clock = world(on, two(), ROOT, log)
++    await skill($, 'run main-1')
++    const n0 = log.length
++    await clock.advance(15_000)
++    expect(log.slice(n0).filter(line => line.startsWith('read '))).toEqual([])
+   })
+ 
+-  test('S37 lane B7f no main cwd yet, a subagent\'s call reading WT: WT is not current and not claimed by that cwd', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], cwdNow: () => WT })
++  test('T43 lane C5d no main cwd, a subagent\'s call while the root call fails: the rows are still drawn', { options: FULL }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(['root']))
+     await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++    expect((await rows($)).length).toBeGreaterThan(0)
+   })
+ 
+-  test('S38 lane B6d a ticket name holding a line break: the pane draws it on one line', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), [`${WT}/.shawarma/active-x\n### Fake`, { text: 'x\ntrivial\n', mtimeMs: STARTED + 5 }]]),
+-      ROOT, [], new Set(), { claimed: [] })
+-    await bash($, 'true')
+-    const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
+-    expect((await ui.find({ type: 'Markdown' }))?.props.text).toBe('**main-1** · trivial\n\nIn other worktrees: x ### Fake\n\nTrivial run: no brief.')
++  test('T45 Q1 an unset or unknown others value reads as hidden', () => {
++    expect([model.othersOf(undefined), model.othersOf('bogus'), model.othersOf(''), model.othersOf('count'), model.othersOf('full')])
++      .toEqual(['hidden', 'hidden', 'hidden', 'count', 'full'])
+   })
+ 
+-  test('S39 Q4 prune: one entry dated more than 30 days ahead, among few keys, is deleted', { options: ON }, async ($, on) => {
+-    const day = 24 * 3600 * 1000
+-    const store = new Map<string, unknown>([['claims:young', { trees: [ROOT], at: STARTED }],
+-      ['claims:future', { trees: [ROOT], at: STARTED + 120_000 + 31 * day }]])
+-    world(on, two(), ROOT, [], new Set(), { claimed: [], store })
+-    await bash($, 'true')
+-    expect([...store.keys()].sort()).toEqual(['claims:sess-1', 'claims:young'])
++  for (const [name, call] of [['main', {}], ['subagent', { agentId: 'a1' }]] as const) {
++    test(`T46 README one update asks the session at most six things (${name} call, cwd and root in no tree)`, { options: HIDE }, async ($, on) => {
++      const asked: string[] = []
++      const count = (key: string) => () => { asked.push(key); return undefined }
++      world(on, two(), ROOT, [], new Set(), { cwdNow: () => '/elsewhere', root: '/nowhere',
++        hold: { 'session.cwd': count('cwd'), 'session.root': count('root'), 'session.id': count('id'), 'session.usage': count('usage') } })
++      await skill($, 'run main-1')
++      asked.splice(0)
++      await $.tool.call({ tool: 'Bash', command: 'true', ...call } as any)
++      expect(asked.length <= 6 ? 'within' : asked.join(',')).toBe('within')
++    })
++  }
++
++  test('T47 Q3 a store write given up on that lands after a newer one does not replace it', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>()
++    let land: (() => void) | null = null
++    let sets = 0
++    const clock = world(on, two(), ROOT, [], new Set(), { store,
++      hold: { 'store.set': () => (sets++ === 0 ? new Promise<undefined>(resolve => { land = () => resolve(undefined) }) : undefined) } })
++    const first = skill($, 'run wt-1')
++    for (let i = 0; i < 4 && sets === 0; i++) await clock.advance(0)
++    await clock.advance(2_500)
++    await first
++    await skill($, 'run main-1')
++    expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('main-1')
++    land!()
++    await clock.advance(0)
++    await bash($, 'true')
++    expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('main-1')
++  })
++
++  test('T48 an argument too long to name a marker file: no ticket stored, the next own marker write is taken', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>()
++    world(on, two(), ROOT, [], new Set(), { store })
++    await skill($, 'run main-1')
++    await skill($, `plan ${'x'.repeat(256)}`)
++    expect(store.get(`ticket:${SESSION}`)).toEqual({ ticket: null, at: STARTED + 120_000 })
++    expect(await rows($)).toEqual([])
++    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
++  })
++
++  test('T49 lane A3b a marker path outside every scanned tree is not taken; the session still takes its own later', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await $.tool.call({ tool: 'Write', file_path: '/scratch/fx/.shawarma/active-fixture', content: 'fixture\ntrivial\n', agentId: 'a1' } as any)
++    expect(await rows($)).toEqual([])
++    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
++  })
++
++  test('T50 lane X3 a Bash call that deletes a marker does not take it', { options: HIDE }, async ($, on) => {
++    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${WT}/.shawarma/active-old-1`], deletedFiles: [`${WT}/.shawarma/active-old-1`] } })
++    await skill($, 'plan https://tracker/x/1')
++    await bash($, `rm ${WT}/.shawarma/active-old-1`)
++    await write($, `${WT}/.shawarma/active-new-1`, 'new-1\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: new-1 · trivial'])
++  })
++
++  test('T51 lane X1 once the ticket\'s marker was listed, its run ending and a later write of another marker do not move the session', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'run wt-1')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
++    await bash($, `rm ${WT}/.shawarma/active-wt-1`)
++    await write($, `${ROOT}/.shawarma/active-main-9`, 'main-9\ntrivial\n')
++    expect(await rows($)).toEqual([])
++  })
++
++  test('T52 lane X2 a stored ticket never overrides a skill call made before the first store read', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'wt-1', isArmed: false, at: STARTED }]])
++    world(on, two(), ROOT, [], new Set(), { store })
++    await skill($, `plan ${'y'.repeat(300)}`)
++    expect(await rows($)).toEqual([])
++    await write($, `${ROOT}/.shawarma/active-main-1`, 'main-1\ntrivial\n')
++    expect(await rows($)).toEqual(['main-1 · trivial'])
+   })
+ 
+-  test('S40 lane A9b a worktree git cannot list at the turn end: its folder carries over and is claimed next turn', { options: ON }, async ($, on) => {
+-    const NEW = `${ROOT}/.worktrees/n`
+-    const trees = [ROOT, WT]
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], trees })
+-    await bash($, 'true')
+-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
+-    await turnEnd($)
+-    trees.push(NEW)
+-    await turnEnd($)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
++  test('T53 lane A7 a stored ticket no marker can name (300 characters) is ignored; the session takes its own write', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'h'.repeat(300), isArmed: false, at: STARTED }]])
++    world(on, two(), ROOT, [], new Set(), { store })
++    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S41 lane B7a git through a link, cwd in WT and root in main (both real): WT is current', { options: ON }, async ($, on) => {
+-    const L = '/lnk'
+-    world(on, new Map([at(L, 'main-1', STARTED + 6), at(`${L}/.worktrees/w`, 'wt-1')]), WT, [], new Set(),
+-      { claimed: [], trees: [L, `${L}/.worktrees/w`], links: { [L]: ROOT }, root: ROOT })
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['wt-1 · trivial', 'other tree: main-1 · trivial'])
++  test('T54 lane A1-a a ticket fits when active-<ticket> is at most 255 bytes', () => {
++    expect([model.fitsName('a'.repeat(248)), model.fitsName('a'.repeat(249)), model.fitsName('\u00e9'.repeat(124)),
++      model.fitsName('\u00e9'.repeat(125)), model.fitsName('\u{1F600}'.repeat(62)), model.fitsName('\u{1F600}'.repeat(63))])
++      .toEqual([true, false, true, false, true, false])
+   })
+ 
+-  test('S42 lane C3 another session rewrites its existing marker during this session\'s call: not claimed', { options: ON }, async ($, on) => {
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-7', STARTED + 5)]), ROOT, [], new Set(), { claimed: [] })
+-    await bash($, 'true')
+-    await bash($, `mark ${WT} wt-7`)
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
++  test('T55 a resumed session watches again: its stored ticket\'s marker gone, its first own write is taken', { options: HIDE }, async ($, on) => {
++    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'gone-1', isArmed: false, at: STARTED }]])
++    world(on, two(), ROOT, [], new Set(), { store })
++    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S43 lane C6b3 git fails at the turn end: the turn\'s folders are kept and claim the worktree next turn', { options: ON }, async ($, on) => {
+-    const NEW = '/elsewhere/n'
+-    const trees = [ROOT, WT]
+-    const git: any = { claimed: [], trees }
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), git)
++  test('T56 a Bash result listing 200 changed files, the marker last: taken', { options: HIDE }, async ($, on) => {
++    const changed = [...Array.from({ length: 199 }, (_, i) => `${ROOT}/src/f${i}.ts`), `${WT}/.shawarma/active-wt-1`]
++    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: changed } })
+     await bash($, 'true')
+-    await write($, `${NEW}/.shawarma/active-n-1`, 'n-1\ntrivial\n')
+-    for (let i = 0; i < 70; i++) await write($, `${ROOT}/src/d${i}/f.ts`, 'x')
+-    trees.push(NEW)
+-    git.worktree = 'reject'
+-    await turnEnd($)
+-    delete git.worktree
+-    await turnEnd($)
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: n-1 · trivial'])
++    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+   })
+ 
+-  test('S44 lane C5d no main cwd, a subagent\'s call while the root call fails: the rows are still drawn', { options: ON }, async ($, on) => {
+-    world(on, two(), ROOT, [], new Set(['root']), { claimed: [] })
+-    await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a1' } as any)
+-    expect((await rows($)).length).toBeGreaterThan(0)
++  test('T57 a failed Edit of another session\'s listed marker while armed is not taken', { options: HIDE }, async ($, on) => {
++    world(on, two())
++    await skill($, 'plan x-1')
++    await $.tool.call({ tool: 'Edit', file_path: `${WT}/.shawarma/active-wt-1`, old_string: '#absent', new_string: 'y' } as any)
++    expect(await rows($)).toEqual([])
++    await write($, `${ROOT}/.shawarma/active-x-1`, 'x-1\ntrivial\n')
++    expect(await rows($)).toEqual(['x-1 · trivial'])
++  })
++
++  test('T44 a turn end draws the ticket\'s marker another session wrote meanwhile; its other markers stay hidden', { options: HIDE }, async ($, on) => {
++    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
++    world(on, files)
++    await skill($, 'run wt-5')
++    expect(await rows($)).toEqual([])
++    files.set(...at(WT, 'wt-5', STARTED + 60_000))
++    files.set(...at(WT, 'wt-6', STARTED + 60_000))
++    await turnEnd($)
++    expect(await rows($)).toEqual(['other tree: wt-5 · trivial'])
+   })
+ })
+ 
+@@ -2865,8 +2952,7 @@ describe('run review (Q6): lane 3a reproductions', () => {
+     let release!: () => void
+     const gate = new Promise<void>(r => (release = r))
+     const log: string[] = []
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, log, new Set(), { claimed: [],
+-      after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, log, new Set(), { after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
+     await bash($, 'true')
+     await clock.advance(10_000)
+     const call = bash($, `mark ${WT} wt-7 10000`)
+@@ -2884,8 +2970,7 @@ describe('run review (Q6): lane 3a reproductions', () => {
+   test('Q6-1c control: same long call, no check in between', { options: ON }, async ($, on) => {
+     let release!: () => void
+     const gate = new Promise<void>(r => (release = r))
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
+     await bash($, 'true')
+     await clock.advance(10_000)
+     const call = bash($, `mark ${WT} wt-7 10000`)
+@@ -2899,8 +2984,7 @@ describe('run review (Q6): lane 3a reproductions', () => {
+   test('Q6-2 a parallel Write (4 s later) refreshes while the marker-writing Bash call runs', { options: ON }, async ($, on) => {
+     let release!: () => void
+     const gate = new Promise<void>(r => (release = r))
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { after: (e: any) => (String(e.command ?? '').startsWith('mark ') ? gate : undefined) })
+     await bash($, 'true')
+     await clock.advance(10_000)
+     const call = bash($, `mark ${WT} wt-7 10000`)
+@@ -2913,50 +2997,10 @@ describe('run review (Q6): lane 3a reproductions', () => {
+     expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
+   })
+ 
+-  test('Q6-3 m16 interleave: call A paused at session.root inside claim while call B claims V', { options: ON }, async ($, on) => {
+-    let cwdNow = WT
+-    let first = true
+-    let releaseRoot!: () => void
+-    const gate = new Promise<void>(r => (releaseRoot = r))
+-    const store = new Map<string, unknown>()
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [],
+-      trees: [ROOT, WT, V], store, cwdNow: () => cwdNow,
+-      hold: { 'session.root': () => (first ? (first = false, gate.then(() => undefined)) : undefined) } })
+-    const a = bash($, 'true')
+-    await settle()
+-    cwdNow = V
+-    await bash($, 'true')
+-    releaseRoot()
+-    await a
+-    await bash($, 'true')
+-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
+-    expect((await rows($)).filter(r => r.includes('other worktree'))).toEqual([])
+-  })
+-
+-  test('Q6-4 store.set answers out of order: A ([ROOT, WT]) lands after B ([ROOT, WT, V])', { options: ON }, async ($, on) => {
+-    let cwdNow = WT
+-    let first = true
+-    let releaseSet!: () => void
+-    const gate = new Promise<void>(r => (releaseSet = r))
+-    const store = new Map<string, unknown>()
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [],
+-      trees: [ROOT, WT, V], store, cwdNow: () => cwdNow,
+-      hold: { 'store.set': () => (first ? (first = false, gate.then(() => undefined)) : undefined) } })
+-    const a = bash($, 'true')
+-    await settle()
+-    cwdNow = V
+-    await bash($, 'true')
+-    releaseSet()
+-    await a
+-    await bash($, 'true')
+-    await bash($, 'true')
+-    expect((store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()).toEqual([ROOT, V, WT])
+-  })
+-
+   for (const name of ['session.id', 'session.root', 'store.get', 'store.keys', 'store.set', 'store.delete']) {
+     test(`Q6-5 ${name} never answers: the Bash call still answers within 2 s of engine clock`, { options: ON }, async ($, on) => {
+       const store = new Map<string, unknown>([['claims:old', { trees: [], at: 0 }]])
+-      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+         hold: { [name]: () => never() } })
+       let done = false
+       drop(bash($, 'true').then(() => { done = true }))
+@@ -2972,39 +3016,25 @@ describe('run review (Q6): lane 3a reproductions', () => {
+   for (const [label, value] of [['null', null], ['an object', {}], ['a string', 'claims:x']] as const) {
+     test(`Q6-6 store.keys answers ${label}: the entry for this id is still written`, { options: ON }, async ($, on) => {
+       const store = new Map<string, unknown>()
+-      world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++      world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+         hold: { 'store.keys': () => Promise.resolve({ value }) } })
++      await $.tool.call({ tool: 'Skill', skill: 'strandic:shawarma', args: 'run main-1' } as any)
+       await bash($, 'true')
+-      await bash($, 'true')
+-      expect((store.get(`claims:${SESSION}`) as any)?.trees).toEqual([ROOT])
++      expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('main-1')
+     })
+   }
+ 
+   test('Q6-7 session.id answers undefined: no shared key written', { options: ON }, async ($, on) => {
+     const store = new Map<string, unknown>()
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+       hold: { 'session.id': () => Promise.resolve({ value: undefined }) } })
+     await bash($, 'true')
+     expect([...store.keys()]).toEqual([])
+   })
+ 
+-  test('Q6-8 56 worktrees: a claimed other tree past the 50-tree scan cap (cd in, mark, cd back)', { options: ON }, async ($, on) => {
+-    const many = [ROOT, ...Array.from({ length: 55 }, (_, i) => `${ROOT}/.worktrees/t${String(i).padStart(2, '0')}`)]
+-    const far = many[54]!
+-    let cwdNow = ROOT
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], trees: many, cwdNow: () => cwdNow })
+-    await bash($, 'true')
+-    cwdNow = far
+-    await bash($, `mark ${far} far-1`)
+-    expect(await rows($)).toEqual(['far-1 · trivial', 'other tree: main-1 · trivial', '6 worktrees not scanned'])
+-    cwdNow = ROOT
+-    await bash($, 'true')
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: far-1 · trivial', '6 worktrees not scanned'])
+-  })
+-
+   test('Q6-9 a session in no repository writes no store entry', { options: ON }, async ($, on) => {
+     const store = new Map<string, unknown>()
+-    world(on, new Map(), '/scratch', [], new Set(), { claimed: [], store, noRepo: true, worktree: { exitCode: 128, stdout: '' } })
++    world(on, new Map(), '/scratch', [], new Set(), { store, noRepo: true, worktree: { exitCode: 128, stdout: '' } })
+     await bash($, 'true')
+     expect([...store.entries()]).toEqual([])
+   })
+@@ -3014,10 +3044,9 @@ describe('run review (Q6): lane 3a reproductions', () => {
+     const NFC = `${ROOT}/.worktrees/café`
+     const NFD = `${ROOT}/.worktrees/café`
+     let cwdNow = `${SP}/src`
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(SP, 'sp-1'), at(NFC, 'u-1')]), ROOT, [], new Set(), { claimed: [],
+-      trees: [ROOT, SP, NFC], cwdNow: () => cwdNow, links: { [NFC]: NFD } })
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(SP, 'sp-1'), at(NFC, 'u-1')]), ROOT, [], new Set(), { trees: [ROOT, SP, NFC], cwdNow: () => cwdNow, links: { [NFC]: NFD } })
+     await bash($, 'true')
+-    expect(await rows($)).toEqual(['sp-1 · trivial', 'other tree: main-1 · trivial', '1 run in another worktree'])
++    expect(await rows($)).toEqual(['sp-1 · trivial', 'other tree: main-1 · trivial', 'other tree: u-1 · trivial'])
+     cwdNow = `${NFD}/src`
+     await bash($, 'true')
+     expect((await rows($))[0]).toBe('u-1 · trivial')
+@@ -3040,8 +3069,7 @@ describe('run review round 3 (Q7): lane 3a-fix reproductions', () => {
+     let release!: () => void
+     const gate = new Promise<void>(r => (release = r))
+     const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (e.command === 'long' ? gate : undefined) })
++    const clock = world(on, files, ROOT, [], new Set(), { after: (e: any) => (e.command === 'long' ? gate : undefined) })
+     await bash($, 'true')
+     const call = $.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any)
+     await settle()
+@@ -3054,34 +3082,10 @@ describe('run review round 3 (Q7): lane 3a-fix reproductions', () => {
+     expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: wt-7 · trivial'])
+   })
+ 
+-  test('Q7-2 (N2) store.set for [ROOT, WT] gives up at 2 s, B lands [ROOT, WT, V], then A lands late', { options: ON }, async ($, on) => {
+-    let cwdNow = WT
+-    let first = true
+-    let releaseSet!: () => void
+-    const gate = new Promise<void>(r => (releaseSet = r))
+-    const store = new Map<string, unknown>()
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6), at(WT, 'wt-1'), at(V, 'v-1')]), ROOT, [], new Set(), { claimed: [],
+-      trees: [ROOT, WT, V], store, cwdNow: () => cwdNow,
+-      hold: { 'store.set': () => (first ? (first = false, gate.then(() => undefined)) : undefined) } })
+-    const a = bash($, 'true')
+-    await settle()
+-    await clock.advance(2_000)
+-    await settle()
+-    await a
+-    cwdNow = V
+-    await bash($, 'true')
+-    const afterB = (store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort()
+-    releaseSet()
+-    await settle()
+-    for (let i = 0; i < 3; i++) await bash($, 'true')
+-    expect({ afterB, final: (store.get(`claims:${SESSION}`) as any)?.trees?.slice().sort() })
+-      .toEqual({ afterB: [ROOT, V, WT], final: [ROOT, V, WT] })
+-  })
+-
+   test('Q7-3 (N3) other sessions\' entries whose store.get runs past 2 s: kept, and the call answers within 2 advances', { options: ON }, async ($, on) => {
+     const store = new Map<string, unknown>()
+     for (let i = 0; i < 100; i++) store.set(`claims:o${i}`, { trees: ['/other'], at: T0 - 1000 })
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+       hold: { 'store.get': (e: any) => (e.key === `claims:${SESSION}` ? undefined : never()) } })
+     let done = false
+     drop(bash($, 'true').then(() => { done = true }))
+@@ -3120,7 +3124,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+       let t = 0
+       let asked = 0
+       const pending: { due: number; go: () => void }[] = []
+-      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++      const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+         hold: { 'store.get': () => new Promise<undefined>(r => { asked++; pending.push({ due: t + ms, go: () => r(undefined) }) }) } })
+       let done = false
+       drop(bash($, 'true').then(() => { done = true }, () => { done = true }))
+@@ -3140,7 +3144,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+     const store = new Map<string, unknown>()
+     for (let i = 0; i < 100; i++) store.set(`claims:o${i}`, { trees: ['/other'], at: T0 - 31 * DAY })
+     let gets = 0
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+       hold: { 'store.delete': () => never(), 'store.get': () => { gets += 1; return undefined } } })
+     const seconds = await held(clock, bash($, 'true'))
+     await settle(5)
+@@ -3151,7 +3155,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+   test('U3 the first-inserted other entry\'s read rejects: it is kept, and the 50 expired entries after it are deleted', { options: ON }, async ($, on) => {
+     const store = new Map<string, unknown>([['claims:bad', { trees: ['/other'], at: T0 - 31 * DAY }]])
+     for (let i = 0; i < 50; i++) store.set(`claims:old-${i}`, { trees: ['/other'], at: T0 - 31 * DAY })
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+       hold: { 'store.get': (e: any) => (e.key === 'claims:bad' ? Promise.reject(new Error('unreadable')) : undefined) } })
+     await bash($, 'true')
+     expect({ bad: store.has('claims:bad'), old: left(store, 'claims:old-') }).toEqual({ bad: true, old: 0 })
+@@ -3161,7 +3165,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+     const store = new Map<string, unknown>([['claims:hang', { trees: ['/other'], at: T0 - 31 * DAY }]])
+     for (let i = 0; i < 150; i++) store.set(`claims:old-${String(i).padStart(3, '0')}`, { trees: ['/other'], at: T0 - 31 * DAY })
+     let id = 'a'
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store, id: () => id,
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store, id: () => id,
+       hold: { 'store.get': (e: any) => (e.key === 'claims:hang' ? never() : undefined) } })
+     const seen: number[] = []
+     for (const next of ['a', 'b', 'c']) {
+@@ -3169,12 +3173,13 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+       await held(clock, bash($, 'true'))
+       seen.push(left(store, 'claims:old-'))
+     }
+-    expect({ seen, hang: store.has('claims:hang') }).toEqual({ seen: [50, 16, 0], hang: true })
++    // skills-4zmj: a session with no ticket writes no entry, so each pass starts over fewer keys than in 0.3.x (16 then).
++    expect({ seen, hang: store.has('claims:hang') }).toEqual({ seen: [50, 6, 0], hang: true })
+   })
+ 
+   test('U6 a listed entry whose read answers none: kept (not deleted as malformed)', { options: ON }, async ($, on) => {
+     const store = new Map<string, unknown>([['claims:live', { trees: ['/other'], at: T0 - 1000 }], ['claims:old', { trees: ['/other'], at: T0 - 31 * DAY }]])
+-    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++    world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+       hold: { 'store.get': (e: any) => (e.key === 'claims:live' ? Promise.resolve({ value: undefined }) : undefined) } })
+     await bash($, 'true')
+     expect({ live: store.has('claims:live'), old: store.has('claims:old') }).toEqual({ live: true, old: false })
+@@ -3186,7 +3191,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+     let t = 0
+     let asked = 0
+     const pending: { due: number; go: () => void }[] = []
+-    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store,
++    const clock = world(on, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store,
+       hold: { 'store.get': () => new Promise<undefined>(r => { asked++; pending.push({ due: t + 1_900, go: () => r(undefined) }) }) } })
+     let done = false
+     drop($.session.start({ source: 'startup', cwd: ROOT } as any).then(() => { done = true }, () => { done = true }))
+@@ -3219,7 +3224,7 @@ describe('skills-bnbu: one deadline per prune pass (Q1); a failed read skipped,
+       }
+       return (on as any)(name, ...args)
+     }) as any
+-    const clock = world(tapped, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { claimed: [], store })
++    const clock = world(tapped, new Map([at(ROOT, 'main-1', STARTED + 6)]), ROOT, [], new Set(), { store })
+     await bash($, 'true')
+     await clock.advance(10_000)
+     expect(fired.length).toBe(0)
+@@ -3283,10 +3288,10 @@ describe('cm2l: the 15 s check survives a failed pass', () => {
+     expect(await bandText($)).toMatch(/· run W2 ·/)
+   })
+ 
+-  test('C4 (skills-0wsk) a check that throws: no row, no more-row, the pane says so; both back within 15 s', { options: ON }, async ($, on) => {
++  test('C4 (skills-0wsk) a check that throws: no row, no more-row, the pane says so; both back within 15 s', { options: { ...ON, others: 'count' } }, async ($, on) => {
+     const st = { boom: false }
+     const files = new Map([plan, [`${WT}/.shawarma/active-skills-y`, { text: 'skills-y\ntrivial\n', mtimeMs: STARTED + 70_000 }] as [string, File]])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [ROOT], hold: { 'clock.now': () =>
++    const clock = world(on, files, ROOT, [], new Set(), { hold: { 'clock.now': () =>
+       (st.boom ? (st.boom = false, Promise.reject(new Error('clock failed'))) : undefined) } })
+     await write($, MARKER, MARKER_TEXT('run W1'))
+     const BIG = { ...BAND, maxRows: 8, scroll: { offset: 0, bodyRows: 8 } }
+@@ -3294,13 +3299,13 @@ describe('cm2l: the 15 s check survives a failed pass', () => {
+       (await (await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BIG } as any))
+         .findAll({ type: 'Text' })).map((one: any) => one.text as string)
+     await clock.advance(15_000)
+-    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 run in another worktree'])
++    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 other run'])
+     st.boom = true
+     await clock.advance(15_000)
+     expect(await band()).toEqual([])
+     expect(await pane($)).toBe('Shawarma state could not be read.')
+     await clock.advance(15_000)
+-    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 run in another worktree'])
++    expect(await band()).toEqual(['skills-x — the thing · run W1 · since 14:01 · 0 decisions', '1 other run'])
+   })
+ 
+   test('C5 a refresh that fails inside the check: the check goes on and draws the row again', { options: ON }, async ($, on) => {
+@@ -3544,7 +3549,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+   test('V9 the main working directory lost after a call, then a subagent Bash call: nothing drawn, no row labelled by the project root', { options: ON }, async ($, on) => {
+     let dir = ROOT
+     let fail = false
+-    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, claimed: [ROOT, WT], root: ROOT,
++    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, root: ROOT,
+       hold: { 'session.cwd': () => (fail ? Promise.reject(new Error('cwd failed')) : undefined) } })
+     await $.session.start({ source: 'startup', cwd: ROOT } as any)
+     dir = WT
+@@ -3577,7 +3582,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+     let dir = ROOT
+     let clock: any
+     const hold = { 'session.cwd': () => (late ? clock.sleep(3_000).then(() => undefined) : undefined) }
+-    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, claimed: [ROOT, WT], root: ROOT, hold })
++    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, root: ROOT, hold })
+     await $.session.start({ source: 'startup', cwd: ROOT } as any)
+     await bash($, 'true')
+     expect(await band($)).toEqual(['m · trivial · since 14:00', 'other tree: w · trivial · since 14:00'])
+@@ -3601,7 +3606,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+     let dir = ROOT
+     let clock: any
+     const hold = { 'session.cwd': () => (late ? clock.sleep(3_000).then(() => undefined) : undefined) }
+-    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, claimed: [ROOT, WT], root: ROOT, hold })
++    clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { cwdNow: () => dir, root: ROOT, hold })
+     await $.session.start({ source: 'startup', cwd: ROOT } as any)
+     await bash($, 'true')
+     dir = WT
+@@ -3630,7 +3635,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+   // W3-R3 (fix review F1): the check's own read lost empties the band at that tick, not at the next one.
+   test('V16 rows drawn, then the 15 s check\'s own cwd read rejected: nothing drawn after that tick', { options: ON }, async ($, on) => {
+     let bad = false
+-    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { claimed: [ROOT, WT], root: ROOT,
++    const clock = world(on, new Map([at(ROOT, 'm'), at(WT, 'w')]), ROOT, [], new Set(), { root: ROOT,
+       hold: { 'session.cwd': () => (bad ? Promise.reject(new Error('x')) : undefined) } })
+     await $.session.start({ source: 'startup', cwd: ROOT } as any)
+     await bash($, 'true')
+@@ -3645,7 +3650,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+     let bad = false
+     const T = '/lnk/r'
+     const files: Files = new Map([[`${T}/.shawarma/active-p`, { text: 'docs/p\nplan 1\n', mtimeMs: STARTED + 5 }]])
+-    const clock = world(on, files, '/real/r', [], new Set(), { trees: [T], links: { '/lnk': '/real' }, claimed: [T], root: '/real/r',
++    const clock = world(on, files, '/real/r', [], new Set(), { trees: [T], links: { '/lnk': '/real' }, root: '/real/r',
+       hold: { 'session.cwd': () => (bad ? never() : undefined) } })
+     const paneText = async () => {
+       const ui = await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'Pane', requestId: 'shawarma-companion', props: {} } as any)
+@@ -3663,92 +3668,6 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+     expect(await paneText()).not.toContain('outside its tree')
+   })
+ 
+-  // W3-R4 (round-3 fix review G1): a turn end whose cwd read is lost keeps the turn's folders, so a worktree written
+-  // more than 64 writes back in that turn is claimed once git lists it.
+-  test('V18 a worktree written 70 writes before a turn end whose cwd read rejects: the band labels it other tree: k', { options: ON }, async ($, on) => {
+-    let bad = false
+-    const X = `${ROOT}/.worktrees/x`
+-    const trees = [ROOT]
+-    const clock = world(on, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), { trees, claimed: [ROOT], root: ROOT,
+-      hold: { 'session.cwd': () => (bad ? Promise.reject(new Error('x')) : undefined) } })
+-    const step = async (ms: number) => { for (let t = 0; t < ms; t += 500) { await clock.advance(500); await settle(3) } }
+-    await $.session.start({ source: 'startup', cwd: ROOT } as any)
+-    await write($, `${X}/.shawarma/active-k`, 'k\ntrivial\n')
+-    for (let i = 0; i < 70; i++) { await clock.advance(3_000); await settle(2); await write($, `${ROOT}/d${i}/f.txt`, 'x') }
+-    trees.push(X)
+-    bad = true
+-    const end = $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-    await step(4_000); await end
+-    bad = false
+-    await bash($, 'true')
+-    const afterBash = await band($)
+-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-    await bash($, 'true')
+-    const rows = ['m · trivial · since 14:00', 'other tree: k · trivial · since 14:01']
+-    expect({ afterBash, later: await band($) }).toEqual({ afterBash: rows, later: rows })
+-  })
+-
+-  // W3-R5 (round-4 fix review F1): the 15 s check reading the directory while a lost turn end's refresh still waits
+-  // does not let that turn end clear folders its own refresh never placed.
+-  test('V19 a lost turn end racing a 15 s check that reads the directory: the worktree written 70 writes back is still other tree: k', { options: ON }, async ($, on) => {
+-    let phase = false, n = 0
+-    const X = `${ROOT}/.worktrees/x`
+-    const trees = [ROOT]
+-    let clock: any
+-    clock = world(on, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), { trees, claimed: [ROOT], root: ROOT, hold: {
+-      // The turn end's two reads never answer (give up at +2 s and +4 s); the check's read answers 1 s after it is asked.
+-      'session.cwd': () => { if (!phase) return undefined; n += 1; return n <= 2 ? never() : clock.sleep(1_000).then(() => undefined) },
+-      // The check's refresh waits 3 s on the project root, past the turn end's give-up.
+-      'session.root': () => (phase ? clock.sleep(3_000).then(() => undefined) : undefined) } })
+-    const step = async (ms: number) => { for (let t = 0; t < ms; t += 100) { await clock.advance(100); await settle(2) } }
+-    await $.session.start({ source: 'startup', cwd: ROOT } as any)
+-    const t0 = clock.now()
+-    await write($, `${X}/.shawarma/active-k`, 'k\ntrivial\n')
+-    for (let i = 0; i < 70; i++) { await clock.advance(3_000); await settle(2); await write($, `${ROOT}/d${i}/f.txt`, 'x') }
+-    trees.push(X)
+-    // Start the turn end 2.4 s before a check tick.
+-    const now = clock.now()
+-    let tick = t0 + 15_000 * Math.ceil((now - t0) / 15_000)
+-    while (tick - 2_400 < now + 200) tick += 15_000
+-    await clock.advance(tick - 2_400 - now); await settle(3)
+-    phase = true
+-    const end = $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-    await step(9_000); await end
+-    phase = false
+-    await bash($, 'true')
+-    const afterBash = await band($)
+-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-    await bash($, 'true')
+-    const rows = ['m · trivial · since 14:00', 'other tree: k · trivial · since 14:01']
+-    expect({ asked: n >= 3, afterBash, later: await band($) }).toEqual({ asked: true, afterBash: rows, later: rows })
+-  })
+-
+-  // W3-R6 (round-5 fix review F1): a turn end whose claim placed the folders counts as placed even when its later
+-  // session.usage call fails, so it clears the turn's spans and a marker another session wrote then is not claimed.
+-  test('V20 a turn end whose usage call rejects after the claim: another session\'s worktree is not claimed later', { options: ON }, async ($, on) => {
+-    let bad = false
+-    const Y = `${ROOT}/.worktrees/y`
+-    const trees = [ROOT]
+-    const files: Files = new Map([at(ROOT, 'm')])
+-    let clock: any
+-    clock = world(on, files, ROOT, [], new Set(), { trees, claimed: [ROOT], root: ROOT, hold: {
+-      'session.usage': () => (bad ? Promise.reject(new Error('x')) : undefined),
+-      // Another session writes y during this session's Bash call `other`.
+-      'tool.call': (e: any) => { if (e.command === 'other') files.set(`${Y}/.shawarma/active-y`, { text: 'y\ntrivial\n', mtimeMs: clock.now() }); return undefined } } })
+-    const step = async (ms: number) => { for (let t = 0; t < ms; t += 500) { await clock.advance(500); await settle(3) } }
+-    await $.session.start({ source: 'startup', cwd: ROOT } as any)
+-    await bash($, 'other')
+-    for (let i = 0; i < 70; i++) { await clock.advance(3_000); await settle(2); await write($, `${ROOT}/d${i}/f.txt`, 'x') }
+-    bad = true
+-    const end = $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-    await step(4_500); await end
+-    bad = false
+-    trees.push(Y)
+-    await $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-    await bash($, 'true')
+-    expect(await band($)).toEqual(['m · trivial · since 14:00', '1 run in another worktree'])
+-  })
+-
+   test('V7 session calls answering at once: after a Bash call, a band draw with context on and a 10 s advance, no 2 s timer resolves', { options: { ...ON, context: true } }, async ($, on) => {
+     const fired: number[] = []
+     const tapped = ((name: string, ...args: any[]) => {
+@@ -3759,7 +3678,7 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+       return (on as any)(name, ...args)
+     }) as any
+     let asked = 0
+-    const clock = world(tapped, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), { claimed: [] })
++    const clock = world(tapped, new Map([at(ROOT, 'm')]), ROOT, [], new Set(), {})
+     await bash($, 'true')
+     expect((await band($)).length).toBe(1)
+     await clock.advance(10_000)
+@@ -3768,134 +3687,6 @@ describe('skills-oz54: every session call gives up after 2 s', () => {
+   })
+ })
+ 
+-describe('skills-5w5c: a running call keeps its span until it ends', () => {
+-  const at = (tree: string, ticket: string, when = STARTED + 5): [string, File] => [`${tree}/.shawarma/active-${ticket}`, { text: `${ticket}\ntrivial\n`, mtimeMs: when }]
+-  const rows = async ($: any): Promise<string[]> =>
+-    ((await (await $.ui.mount({ plugin: 'shawarma-companion', surface: 'terminal', component: 'AbovePrompt', props: BAND }))
+-      .findAll({ type: 'Text' })) as any[]).map(one => (one.text as string).replace(/ · since.*/, ''))
+-  const T0 = STARTED + 120_000
+-  const settle = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise(r => (globalThis as any).setTimeout(r, 1)) }
+-  const never = () => new Promise<never>(() => undefined)
+-  const turnEnd = ($: any) => $.turn.complete({ answer: '', reason: 'answer', durationMs: 1 } as any)
+-  /** A main turn end, then 64 main writes: the long call's span is out of both capped lists. */
+-  const evict = async ($: any) => {
+-    await turnEnd($)
+-    for (let i = 0; i < 64; i++) await write($, `${ROOT}/src/f${i}.ts`, 'x')
+-  }
+-
+-  test('V1 a long subagent call writes its marker mid-call after a turn end and 64 writes; the 15 s check lists it: own run, during and after', { options: ON }, async ($, on) => {
+-    let release!: () => void
+-    const gate = new Promise<void>(r => (release = r))
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (e.command === 'long' ? gate : undefined) })
+-    await bash($, 'true')
+-    const call = $.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any)
+-    await settle()
+-    await evict($)
+-    await clock.advance(10_000)
+-    files.set(...at(WT, 'wt-7', T0 + 10_000))
+-    await clock.advance(15_000)
+-    await settle()
+-    const during = await rows($)
+-    release()
+-    await call
+-    await bash($, 'true')
+-    expect({ during, after: await rows($) }).toEqual({
+-      during: ['main-1 · trivial', 'other tree: wt-7 · trivial'],
+-      after: ['main-1 · trivial', 'other tree: wt-7 · trivial'] })
+-  })
+-
+-  test('V2 two long subagent calls; the first ends, the second writes its marker after the eviction: own run', { options: ON }, async ($, on) => {
+-    let release1!: () => void
+-    let release2!: () => void
+-    const gate1 = new Promise<void>(r => (release1 = r))
+-    const gate2 = new Promise<void>(r => (release2 = r))
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (e.command === 'long1' ? gate1 : e.command === 'long2' ? gate2 : undefined) })
+-    await bash($, 'true')
+-    const call1 = $.tool.call({ tool: 'Bash', command: 'long1', agentId: 'a1' } as any)
+-    const call2 = $.tool.call({ tool: 'Bash', command: 'long2', agentId: 'a2' } as any)
+-    await settle()
+-    await evict($)
+-    release1()
+-    await call1
+-    await clock.advance(10_000)
+-    files.set(...at(WT, 'wt-8', T0 + 10_000))
+-    await clock.advance(15_000)
+-    await settle()
+-    const during = await rows($)
+-    release2()
+-    await call2
+-    expect(during).toEqual(['main-1 · trivial', 'other tree: wt-8 · trivial'])
+-  })
+-
+-  test('V3 a hook above answers a long call first while the call beneath never ends: its span is released; another session\'s marker after the eviction is not claimed', {
+-    options: ON,
+-    plugins: [{ name: 'above', tier: 'prepend', register(up: any) {
+-      up('tool.call', async ($: any, e: any, next: any) => {
+-        if (e.command !== 'long') return next(e)
+-        return Promise.race([next(e), $.clock.sleep(5_000).then(() => ({ result: { type: 'text', text: 'answered above' } }))])
+-      })
+-    } }] } as any, async ($, on) => {
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (e.command === 'long' ? never() : undefined) })
+-    await bash($, 'true')
+-    let answer: unknown = 'pending'
+-    drop($.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any).then((v: any) => { answer = v?.result?.text }))
+-    await settle()
+-    await clock.advance(6_000)
+-    await settle()
+-    await evict($)
+-    await clock.advance(60_000)
+-    files.set(...at(WT, 'other-1', T0 + 66_000))
+-    await clock.advance(15_000)
+-    await settle()
+-    expect({ answer, rows: await rows($) }).toEqual({ answer: 'answered above', rows: ['main-1 · trivial', '1 run in another worktree'] })
+-  })
+-
+-  test('V4 a long call whose end-time read fails closes its span: another session\'s marker after the eviction is not claimed', { options: ON }, async ($, on) => {
+-    let release!: () => void
+-    const gate = new Promise<void>(r => (release = r))
+-    let nowFails = 0
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (e.command === 'long' ? gate : undefined),
+-      hold: { 'clock.now': () => (nowFails > 0 ? (nowFails -= 1, Promise.reject(new Error('clock'))) : undefined) } })
+-    await bash($, 'true')
+-    const call = $.tool.call({ tool: 'Bash', command: 'long', agentId: 'a1' } as any).catch(() => undefined)
+-    await settle()
+-    nowFails = 1
+-    release()
+-    await call
+-    nowFails = 0
+-    await evict($)
+-    await clock.advance(60_000)
+-    files.set(...at(WT, 'other-1', T0 + 60_000))
+-    await clock.advance(15_000)
+-    await settle()
+-    expect(await rows($)).toEqual(['main-1 · trivial', '1 run in another worktree'])
+-  })
+-
+-  test('V5 accepted (Q1): a subagent call that never ends keeps its span open, past a turn end and 64 writes: another session\'s marker is claimed', { options: ON }, async ($, on) => {
+-    const files = new Map([at(ROOT, 'main-1', STARTED + 6)])
+-    const clock = world(on, files, ROOT, [], new Set(), { claimed: [],
+-      after: (e: any) => (e.command === 'hang' ? never() : undefined) })
+-    await bash($, 'true')
+-    drop($.tool.call({ tool: 'Bash', command: 'hang', agentId: 'a1' } as any))
+-    await settle()
+-    await evict($)
+-    await turnEnd($)
+-    await clock.advance(600_000)
+-    files.set(...at(WT, 'other-1', T0 + 600_000))
+-    await clock.advance(15_000)
+-    await settle()
+-    expect(await rows($)).toEqual(['main-1 · trivial', 'other tree: other-1 · trivial'])
+-  })
+-})
+-
+ describe('skills-ob78: drop handles the rejection of a promise a test does not await', () => {
+   const settle = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise(r => (globalThis as any).setTimeout(r, 1)) }
+ 
+diff --git a/mods/shawarma-companion/types/index.d.ts b/mods/shawarma-companion/types/index.d.ts
+index 9cc3ec9..7d5e3ea 100644
+--- a/mods/shawarma-companion/types/index.d.ts
++++ b/mods/shawarma-companion/types/index.d.ts
+@@ -36,6 +36,6 @@ export type Snapshot = {
+ 
+ declare module 'claude-code' {
+   interface PluginState {
+-    'shawarma-companion': { rows: Snapshot[]; chosen: string | null; hidden: { markers: number; trees: number; others?: number; otherTickets?: string[] }; claims: string[] }
++    'shawarma-companion': { rows: Snapshot[]; chosen: string | null; hidden: { markers: number; trees: number; others?: number; otherTickets?: string[] }; own: { ticket: string | null; isArmed: boolean } }
+   }
+ }
