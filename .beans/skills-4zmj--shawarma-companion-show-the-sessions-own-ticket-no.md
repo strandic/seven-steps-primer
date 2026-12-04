@@ -78,3 +78,9 @@ The attack lane ran (report: `docs/plans/2026-12-04-skills-4zmj-own-ticket-rows/
 Q4 is open. On Claude Code 2.1.337, no Bash result reported the files the call changed: lane A2 found none, and neither did the planner's interactive rerun. So a marker written by Bash is not seen. The recommendation is A: keep the path, note it in the README, and file a follow-up ticket. The ask is in the brief's §9.
 
 unruled: Q4
+
+## Plan done (2026-12-04)
+
+Owner, verbatim: "Go with reco". So Q4 is ruled A, and D7–D9 are rulings as listed (`decisions.md`). The brief is `docs/plans/2026-12-04-skills-4zmj-own-ticket-rows/plan.md`. `freeze_check.py plan.md --repo . --listing <lessons grep>` prints `PASS`. Next step: `run skills-4zmj`.
+
+unruled: none
