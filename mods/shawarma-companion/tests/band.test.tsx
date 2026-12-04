@@ -2508,7 +2508,7 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     })
   }
 
-  for (const name of ['strandic:shawarma-companion', 'shawarmas', 'other:plan', 'shawarma-x']) {
+  for (const name of ['strandic:shawarma-companion', 'shawarmas', 'other:plan', 'shawarma-x', 'xshawarma', 'a:xshawarma']) {
     test(`T7 D2 another skill or command (${name}) with plan <ticket> sets nothing`, { options: HIDE }, async ($, on) => {
       world(on, two())
       await $.tool.call({ tool: 'Skill', skill: name, args: 'plan wt-1' } as any)
@@ -2575,6 +2575,7 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     await write($, `${WT}/.shawarma/notes`, 'x')
     await write($, `${WT}/active-wt-1`, 'x')
     await write($, `${WT}/.shawarma/active-`, 'x')
+    await write($, `${WT}/x.shawarma/active-wt-1`, 'x')
     expect(await rows($)).toEqual([])
   })
 
@@ -2898,10 +2899,11 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
   })
 
-  test('T54 lane A1-a a ticket fits when active-<ticket> is at most 255 bytes', () => {
-    expect([model.fitsName('a'.repeat(248)), model.fitsName('a'.repeat(249)), model.fitsName('\u00e9'.repeat(124)),
-      model.fitsName('\u00e9'.repeat(125)), model.fitsName('\u{1F600}'.repeat(62)), model.fitsName('\u{1F600}'.repeat(63))])
-      .toEqual([true, false, true, false, true, false])
+  test('T54 lane A1-a, round 1 3a-F6 a ticket fits when active-<ticket> is at most 255 UTF-16 units (APFS counts units; any longer name fits no common file system)', () => {
+    expect([model.fitsName('a'.repeat(248)), model.fitsName('a'.repeat(249)), model.fitsName('\u00e9'.repeat(248)),
+      model.fitsName('\u00e9'.repeat(249)), model.fitsName('\u65e5'.repeat(248)), model.fitsName('\u65e5'.repeat(249)),
+      model.fitsName('\u{1F600}'.repeat(124)), model.fitsName('\u{1F600}'.repeat(125))])
+      .toEqual([true, false, true, false, true, false, true, false])
   })
 
   test('T55 a resumed session watches again: its stored ticket\'s marker gone, its first own write is taken', { options: HIDE }, async ($, on) => {
@@ -2925,6 +2927,155 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     expect(await rows($)).toEqual([])
     await write($, `${ROOT}/.shawarma/active-x-1`, 'x-1\ntrivial\n')
     expect(await rows($)).toEqual(['x-1 · trivial'])
+  })
+
+  // Review round 1 (3a: lane 3a's report, 3b: lane 3b's report), built from the reviewers' reproductions.
+  test('W3-1 round 1 3a-F1 an in-process /resume of X: X\'s stored ticket is drawn and kept, not the old session\'s', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([['ticket:X', { ticket: 'main-1', at: STARTED }]])
+    let id = 'Y'
+    world(on, two(), ROOT, [], new Set(), { store, id: () => id })
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'run wt-1')
+    // As the engine does (live, 2.1.337): the resume is raised while the old id still answers.
+    await $.classic.SessionStart({ source: 'resume' } as any)
+    await bash($, 'true')
+    expect(await rows($)).toEqual([])
+    id = 'X'
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+    expect((store.get('ticket:X') as any)?.ticket).toBe('main-1')
+    expect((store.get('ticket:Y') as any)?.ticket).toBe('wt-1')
+  })
+
+  test('W3-2 round 1 3a-F1 a /clear (classic SessionStart, source clear) keeps the ticket (D5)', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    let id = 'before'
+    world(on, two(), ROOT, [], new Set(), { store, id: () => id })
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'run wt-1')
+    id = 'after'
+    await $.classic.SessionStart({ source: 'clear' } as any)
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+    expect((store.get('ticket:after') as any)?.ticket).toBe('wt-1')
+  })
+
+  test('W3-3 round 1 3a-F2 a write whose update ends after a later skill call does not take its marker', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    let release: (() => void) | null = null
+    let ids = 0
+    const clock = world(on, two(), ROOT, [], new Set(), { store,
+      hold: { 'session.id': () => (ids++ === 0 ? new Promise<undefined>(resolve => { release = () => resolve(undefined) }) : undefined) } })
+    const first = write($, `${ROOT}/.shawarma/active-b-1`, 'b-1\ntrivial\n')
+    for (let i = 0; i < 20 && release === null; i++) await clock.advance(0)
+    expect(release).not.toBe(null)
+    await skill($, 'plan c-1')
+    release!()
+    await first
+    await write($, `${ROOT}/.shawarma/active-c-1`, 'c-1\ntrivial\n')
+    expect(await rows($)).toEqual(['c-1 · trivial'])
+    expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('c-1')
+  })
+
+  for (const [how, answer] of [['an error result', { isError: true, result: 'Permission to use Skill has been denied.', text: 'denied' }],
+    ['a deny from a hook beneath', { deny: 'no' }]] as const) {
+    test(`W3-4 round 1 3a-F3 a Skill call refused with ${how} leaves the ticket`, { options: HIDE }, async ($, on) => {
+      let n = 0
+      world(on, two(), ROOT, [], new Set(), { hold: { 'tool.call': (e: any) => (e.tool === 'Skill' && n++ === 1 ? Promise.resolve(answer) : undefined) } })
+      await skill($, 'run main-1')
+      await skill($, 'run wt-1').catch(() => undefined)
+      expect(await rows($)).toEqual(['main-1 · trivial'])
+    })
+  }
+
+  test('W3-4 round 1 3a-F3 a typed command that fails beneath leaves the ticket', { options: HIDE }, async ($, on) => {
+    let n = 0
+    world(on, two(), ROOT, [], new Set(), { hold: { 'command.run': () => (n++ === 1 ? Promise.reject(new Error('Unknown skill')) : undefined) } })
+    await typed($, 'run main-1')
+    await typed($, 'run wt-1').catch(() => undefined)
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+  })
+
+  test('W3-5 round 1 3a-F4 the pane on a run hidden as another ticket\'s says so, not "past the 20-row limit"', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'run wt-1')
+    await $.command.run({ command: 'shawarma-companion', args: '' } as any)
+    await typed($, 'run main-1')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+    expect(await paneText($)).toBe('wt-1: not shown (not this session\'s ticket)')
+  })
+
+  test('W3-6 round 1 3a-F6 a stored ticket of 100 CJK characters (307 bytes) is restored', { options: HIDE }, async ($, on) => {
+    const long = '\u65e5'.repeat(100)
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: long, at: STARTED }]])
+    world(on, new Map([at(ROOT, long)]), ROOT, [], new Set(), { store })
+    await bash($, 'true')
+    expect((await rows($)).map(one => one.slice(0, 40))).toEqual([long.slice(0, 40)])
+  })
+
+  test('W3-7 round 1 3b-F1 a Write outside every scanned tree is not taken, even when a listed marker has its name', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await skill($, 'plan https://tracker/x/1')
+    await $.tool.call({ tool: 'Write', file_path: '/scratch/fx/.shawarma/active-wt-1', content: 'wt-1\ntrivial\n' } as any)
+    expect(await rows($)).toEqual([])
+    await $.tool.call({ tool: 'Write', file_path: '/tmp/fixture/.shawarma/active-main-1', content: 'main-1\ntrivial\n' } as any)
+    expect(await rows($)).toEqual([])
+    await write($, `${ROOT}/.shawarma/active-new-1`, 'new-1\ntrivial\n')
+    expect(await rows($)).toEqual(['new-1 · trivial'])
+  })
+
+  test('W3-7 round 1 3b-F1 git spells the root through a link, the cwd is real (B7a): a relative Write of a marker is taken', { options: HIDE }, async ($, on) => {
+    const L = '/lnk'
+    const files = new Map([at(L, 'main-1', STARTED + 6)])
+    world(on, files, ROOT, [], new Set(), { trees: [L], links: { [L]: ROOT }, after: async (e: any) => {
+      if (e.tool === 'Write') files.set(`${L}/${String(e.file_path)}`, { text: e.content, mtimeMs: STARTED + 9 })
+    } })
+    await skill($, 'plan https://tracker/x/2')
+    await write($, '.shawarma/active-new-2', 'new-2\ntrivial\n')
+    expect(await rows($)).toEqual(['new-2 · trivial'])
+  })
+
+  test('W3-8 round 1 3b-F2 a read of the ticket\'s state that never answers: the Skill call still answers within 2 s of engine clock', { options: HIDE }, async ($, on) => {
+    const never = () => new Promise<never>(() => undefined)
+    const settle = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise(r => (globalThis as any).setTimeout(r, 1)) }
+    const clock = world(on, two())
+    on('state.get', ($s: any, e: any, next: any) => (e.key === 'own' ? never() : next(e)))
+    let done = false
+    drop(skill($, 'run wt-1').then(() => { done = true }))
+    for (let i = 0; i < 6; i++) { await settle(); await clock.advance(2_000) }
+    await settle()
+    expect(done).toBe(true)
+  })
+
+  test('W3-9 round 1 3b-O11 a refused conditional write is written again at the next update', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    let n = 0
+    world(on, two(), ROOT, [], new Set(), { store,
+      hold: { 'store.set': (e: any) => (String(e.key).startsWith('ticket:') && n++ === 0 ? Promise.resolve({ value: { isSet: false, version: 1 } }) : undefined) } })
+    await skill($, 'run wt-1')
+    expect(store.get(`ticket:${SESSION}`)).toBe(undefined)
+    await bash($, 'true')
+    expect((store.get(`ticket:${SESSION}`) as any)?.ticket).toBe('wt-1')
+  })
+
+  test('W3-10 round 1 3b-O20 a resumed ticket whose marker is listed stays when the first update writes another marker', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([[`ticket:${SESSION}`, { ticket: 'main-1', at: STARTED }]])
+    world(on, two(), ROOT, [], new Set(), { store })
+    await write($, `${WT}/.shawarma/active-wt-1`, 'wt-1\ntrivial\n')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+  })
+
+  test('W3-11 round 1 3b-O45 a taken written marker stops the watch: a later write of another marker does not move it', { options: HIDE }, async ($, on) => {
+    world(on, two())
+    await write($, `${ROOT}/.shawarma/active-new-1`, 'new-1\ntrivial\n')
+    await write($, `${ROOT}/.shawarma/active-new-2`, 'new-2\ntrivial\n')
+    expect(await rows($)).toEqual(['new-1 · trivial'])
+  })
+
+  test('W3-12 round 1 3b-O46 two listed markers in one call: the first is taken', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { bashDiff: { changedFiles: [`${WT}/.shawarma/active-wt-1`, `${ROOT}/.shawarma/active-main-1`] } })
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
   })
 
   test('T44 a turn end draws the ticket\'s marker another session wrote meanwhile; its other markers stay hidden', { options: HIDE }, async ($, on) => {
