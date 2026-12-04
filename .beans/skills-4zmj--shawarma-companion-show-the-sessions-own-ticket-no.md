@@ -1,12 +1,13 @@
 ---
 # skills-4zmj
 title: 'shawarma-companion: show the session''s own ticket, not every run in the worktrees it claims; hide other runs by default'
-status: todo
+status: in-progress
+priority: normal
 type: feature
 tags:
     - shawarma
 created_at: 2026-12-04T18:03:51Z
-updated_at: 2026-12-04T18:03:51Z
+updated_at: 2026-12-04T22:10:02Z
 ---
 
 Owner request, 2026-12-04. Companion 0.3.8.
