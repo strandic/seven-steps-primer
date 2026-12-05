@@ -89,12 +89,12 @@ unruled: none
 ## Run (2026-12-05): review done, gate next
 
 Built from the frozen brief: tests `f7af72e`, code `b063404` (its diff equals the sketch). Three review rounds, each ruled by the owner ("Go with reco"):
-- Round 1 (lanes 3a and 3b): 11 findings, 10 applied (W3R1, D9 now counts UTF-16 units). Fix `5f6bb91`.
-- Round 2 (fix-review lane 1): 6 findings, 4 applied. A startup `--resume` lost its ticket; a Write through a link alias was not taken; `{deny: undefined}` counted as a refusal (W3R2). Fix `ede96e2`.
-- Round 3 (fix-review lane 2): 11 findings, 1 applied. The alias lookup could override a skill call, a resume or a direct write that landed during it (W3R3). Fix `93501f7`.
+- Round 1 (lanes 3a and 3b): 11 findings, 10 applied (W3-R1; W3-D8 reverses D9: the cap counts UTF-16 units). Fix `5f6bb91`.
+- Round 2 (fix-review lane 1): 6 findings, 4 applied. A startup `--resume` lost its ticket; a Write through a link alias was not taken; `{deny: undefined}` counted as a refusal (W3-R2). Fix `ede96e2`.
+- Round 3 (fix-review lane 2): 11 findings, 1 applied. The alias lookup could override a skill call, a resume or a direct write that landed during it (W3-R3). Fix `93501f7`.
 - Fix-review lane 3: N1 closed; no new defect applied.
 
-Defaults standing (strike one to rule): W3D3 the typed command's answer waits for the band's update; W3D4 a hot reload between a `/resume` and the id change can bring the old ticket back; W3D5 one lookup per written marker path outside the trees while watching; W3D6 overlapping refreshes may show an older scan until the next one; W3D7 an alias lookup answering during a skill call's own state write can still override it.
+Defaults standing (strike one to rule): W3-D3 the typed command's answer waits for the band's update; W3-D4 a hot reload between a `/resume` and the id change can bring the old ticket back; W3-D5 one lookup per written marker path outside the trees while watching; W3-D6 overlapping refreshes may show an older scan until the next one; W3-D7 an alias lookup answering during a skill call's own state write can still override it.
 
 Follow-ups at merge (§5): close skills-blde, skills-s475, skills-7y7p, skills-79iv, skills-cq6n; re-read the skills-5w5c follow-ups; propose tickets for S2 (a marker past the 50-tree cap) and Q4 (when the engine reports Bash changed files). Owner question pending: a short hash to name a tree or marker path in the band or pane (a new ticket once the owner says which).
 

@@ -1,4 +1,4 @@
-# Review round 3: the fix-review lane on ede96e2 (ruled W3R3: A)
+# Review round 3: the fix-review lane on ede96e2 (ruled W3-R3: A)
 
 Pre-round head: `ede96e2` (with `09a927b`, plans only). Report: `reports/fix2/report.md`. The round's diff against `ede96e2` is `reports/w3/round3-diff.patch` (2 files, 63 insertions, 1 deletion). It stays local.
 
@@ -17,7 +17,7 @@ Pre-round head: `ede96e2` (with `09a927b`, plans only). Report: `reports/fix2/re
 | fix2-N2 one stat per unmatched marker path while armed, in turn, up to 2 s each | DEFAULT (a limit on a line the PR adds) | none | probed by the lane (B11) |
 | fix2-N3 a resume event whose `session_id` is not a non-empty string is ignored | DECLINE unreachable (the d.ts types it `string`; the engine sends the target live) | none | W3-19 pins the empty string |
 | fix2-N4 an event naming a session the process never switches to leaves `leaving` set | DECLINE unreachable (the engine switches to the session it names, live) | none | — |
-| fix2-N5 a hot reload inside the leaving window | DEFAULT, already W3D4 | none | — |
+| fix2-N5 a hot reload inside the leaving window | DEFAULT, already W3-D4 | none | — |
 | fix2-N6 store unreadable: `/resume` of the running session wipes the ticket | DECLINE pre-existing (the same on control) | none | — |
 | fix2-N7 the id changes and a refresh runs before the event | DECLINE unreachable (live order: the event first) and improved | none | — |
 | fix2-N8 `$.session.id` failing at the event | DECLINE pre-existing | none | — |
@@ -34,5 +34,5 @@ N1 closed: B10, B10b, B14, C3, C4, C7 right on the fix, wrong on the control; W3
 | fix3-R1 a skill call sets the ticket before it bumps `skillSeq`; an alias stat answering during that state write still overrides it | DEFAULT (a limit reproduced on lines the PR adds; the gap is one `$.state` write; a fix is a fourth round) | none |
 | fix3-C5b the 15 s check disarms on the own ticket during the stat; the alias write is dropped | DECLINE false-positive (the intended rule: a listed own ticket stops the watch) | none |
 | fix3-C2 a hot reload during the stat after a skill call drops the alias write | DECLINE false-positive (direct writes behave the same on both commits, C2d) | none |
-| fix3-C11 overlapping refreshes publish an older scan | DEFAULT, already W3D6 | none |
-| fix3-N2 cost | DEFAULT, already W3D5 | none |
+| fix3-C11 overlapping refreshes publish an older scan | DEFAULT, already W3-D6 | none |
+| fix3-N2 cost | DEFAULT, already W3-D5 | none |
