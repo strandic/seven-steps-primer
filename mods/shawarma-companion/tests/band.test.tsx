@@ -2936,8 +2936,8 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     world(on, two(), ROOT, [], new Set(), { store, id: () => id })
     on('classic.SessionStart', () => ({}) as any)
     await skill($, 'run wt-1')
-    // As the engine does (live, 2.1.337): the resume is raised while the old id still answers.
-    await $.classic.SessionStart({ source: 'resume' } as any)
+    // As the engine does (live, 2.1.337): the resume is raised while the old id still answers; the event names the new one.
+    await $.classic.SessionStart({ source: 'resume', session_id: 'X' } as any)
     await bash($, 'true')
     expect(await rows($)).toEqual([])
     id = 'X'
@@ -2945,6 +2945,97 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     expect(await rows($)).toEqual(['main-1 · trivial'])
     expect((store.get('ticket:X') as any)?.ticket).toBe('main-1')
     expect((store.get('ticket:Y') as any)?.ticket).toBe('wt-1')
+  })
+
+  for (const order of ['start, then resume', 'resume, then start'] as const) {
+    test(`W3-13 round 2 fix1-F1 a startup --resume (the id is the resumed one from the start, ${order}): its ticket comes back and later calls still store`, { options: HIDE }, async ($, on) => {
+      const store = new Map<string, unknown>([['ticket:X', { ticket: 'main-1', at: STARTED }]])
+      world(on, two(), ROOT, [], new Set(), { store, id: 'X' })
+      on('classic.SessionStart', () => ({}) as any)
+      const event = () => $.classic.SessionStart({ source: 'resume', session_id: 'X' } as any)
+      if (order === 'start, then resume') { await $.session.start({ cwd: ROOT } as any); await event() }
+      else { await event(); await $.session.start({ cwd: ROOT } as any) }
+      await bash($, 'true')
+      expect(await rows($)).toEqual(['main-1 · trivial'])
+      await skill($, 'run wt-1')
+      await bash($, 'true')
+      expect((store.get('ticket:X') as any)?.ticket).toBe('wt-1')
+    })
+  }
+
+  test('W3-14 round 2 fix1-F1 /resume of the session already running keeps its ticket and its store', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>()
+    world(on, two(), ROOT, [], new Set(), { store, id: 'Y' })
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'run wt-1')
+    await $.classic.SessionStart({ source: 'resume', session_id: 'Y' } as any)
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+    await skill($, 'run main-1')
+    await bash($, 'true')
+    expect((store.get('ticket:Y') as any)?.ticket).toBe('main-1')
+  })
+
+  test('W3-14 round 2 fix1-F1 /resume of the running session whose store write was refused keeps its ticket', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { id: 'Y',
+      hold: { 'store.set': (e: any) => (String(e.key).startsWith('ticket:') ? Promise.resolve({ value: { isSet: false, version: 1 } }) : undefined) } })
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'run wt-1')
+    await $.classic.SessionStart({ source: 'resume', session_id: 'Y' } as any)
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('W3-19 round 2 a resume event that names no session keeps the ticket', { options: HIDE }, async ($, on) => {
+    world(on, two(), ROOT, [], new Set(), { id: 'Y' })
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'run wt-1')
+    await $.classic.SessionStart({ source: 'resume', session_id: '' } as any)
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
+  })
+
+  test('W3-15 round 2 fix1-A9 the id has already changed when the resume is raised: the resumed ticket is read in', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([['ticket:X', { ticket: 'main-1', at: STARTED }]])
+    let id = 'Y'
+    world(on, two(), ROOT, [], new Set(), { store, id: () => id })
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'run wt-1')
+    id = 'X'
+    await $.classic.SessionStart({ source: 'resume', session_id: 'X' } as any)
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+    expect((store.get('ticket:Y') as any)?.ticket).toBe('wt-1')
+  })
+
+  test('W3-16 round 2 fix1-F1 --continue: the event names the resumed id while a fresh one still answers', { options: HIDE }, async ($, on) => {
+    const store = new Map<string, unknown>([['ticket:X', { ticket: 'main-1', at: STARTED }]])
+    let id = 'fresh'
+    world(on, two(), ROOT, [], new Set(), { store, id: () => id })
+    on('classic.SessionStart', () => ({}) as any)
+    await $.classic.SessionStart({ source: 'resume', session_id: 'X' } as any)
+    await bash($, 'true')
+    id = 'X'
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+    expect(store.get('ticket:fresh')).toBe(undefined)
+  })
+
+  test('W3-17 round 2 fix1-F2 a Write through a link alias of a scanned tree is taken', { options: HIDE }, async ($, on) => {
+    const files = two()
+    world(on, files, ROOT, [], new Set(), { trees: [ROOT], links: { '/alias': ROOT }, after: async (e: any) => {
+      if (e.tool === 'Write' && String(e.file_path).startsWith('/alias/')) files.set(`${ROOT}${String(e.file_path).slice(6)}`, { text: e.content, mtimeMs: STARTED + 9 })
+    } })
+    await skill($, 'plan https://tracker/1')
+    await write($, '/alias/.shawarma/active-new-1', 'new-1\ntrivial\n')
+    expect(await rows($)).toEqual(['new-1 · trivial'])
+  })
+
+  test('W3-18 round 2 fix1-F3 a Skill result whose deny is undefined is not a refusal', { options: HIDE }, async ($, on) => {
+    let n = 0
+    world(on, two(), ROOT, [], new Set(), { hold: { 'tool.call': (e: any) => (e.tool === 'Skill' && n++ === 0 ? Promise.resolve({ result: 'ok', deny: undefined }) : undefined) } })
+    await skill($, 'run wt-1')
+    expect(await rows($)).toEqual(['other tree: wt-1 · trivial'])
   })
 
   test('W3-2 round 1 3a-F1 a /clear (classic SessionStart, source clear) keeps the ticket (D5)', { options: HIDE }, async ($, on) => {
