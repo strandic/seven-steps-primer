@@ -189,12 +189,18 @@ async function setOwn($: EngineInterface, next: Own): Promise<void> {
 let leaving: string | null = null
 
 /**
- * Review round 1, 3a-F1: a `/resume` inside a running process binds another session: its stored
- * ticket is read in at the first update under its id, not this process's. A `/clear` keeps the ticket (D5).
+ * Review round 1, 3a-F1; round 2, fix1-F1: a resume to `target` (the classic SessionStart's
+ * `session_id`) of a session other than the one this process read in binds another session: its
+ * stored ticket is read in at the first update under its id. When `$.session.id` still answers
+ * another id (an in-process `/resume`, `--continue`), that id is being left. A resume of the session
+ * already read in (a startup `--resume` after the first update, `/resume` of the running session)
+ * changes nothing; nor does `/clear` (D5).
  */
-async function forget($: EngineInterface): Promise<void> {
+async function onResume($: EngineInterface, target: string): Promise<boolean> {
+  if (target === restoredFor) return false
   const asked = await bounded($, $.session.id()).catch(() => null)
-  leaving = typeof asked === 'string' && asked !== '' ? asked : null
+  const now = typeof asked === 'string' && asked !== '' ? asked : null
+  leaving = now !== target ? now : null
   own = NO_OWN
   isOwnLoaded = true
   isOwnSet = false
@@ -202,6 +208,7 @@ async function forget($: EngineInterface): Promise<void> {
   restoredFor = null
   stored = null
   await bounded($, update($, ownAtom, () => NO_OWN)).catch(() => undefined)
+  return true
 }
 
 /**
@@ -227,8 +234,15 @@ async function settle($: EngineInterface, found: readonly Found[], wrote: Wrote,
   if (now0.isArmed) {
     const listed = new Set(found.map(one => one.ticket))
     const paths = wrote.seq === skillSeq ? wrote.paths : []
-    const taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket
+    let taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket
       : paths.map(one => byPath.get(one)).find((one): one is string => one !== undefined)
+    // Round 2, fix1-F2: a path through a link alias of a tree (`/tmp` for git's `/private/tmp`): its directory's real path.
+    for (const one of taken === undefined ? paths : []) {
+      const at = one.lastIndexOf('/')
+      const real = await realOf($, one.slice(0, at) || '/')
+      taken = real === null ? undefined : byPath.get(under(real, one.slice(at + 1)))
+      if (taken !== undefined) break
+    }
     if (taken !== undefined) await setOwn($, { ticket: taken, isArmed: false })
   }
   const mine = own
@@ -723,7 +737,8 @@ function keysOf(rows: readonly Snapshot[]): string[] {
 
 /** Whether a tool or command result says the call failed or was refused (`isError`, `deny`). */
 function isRefused(result: unknown): boolean {
-  return result === null || typeof result !== 'object' || (result as { isError?: unknown }).isError === true || 'deny' in result
+  return result === null || typeof result !== 'object' || (result as { isError?: unknown }).isError === true
+    || (result as { deny?: unknown }).deny !== undefined
 }
 
 /** skills-4zmj Q1: the `others` setting, read at register. */
@@ -809,8 +824,8 @@ export const register: Register = (on, options) => {
 
   // Review round 1, 3a-F1: a `/resume` in a running process (classic SessionStart, source `resume`).
   on('classic.SessionStart', async ($, e, next) => {
-    if ((e as { source?: unknown }).source === 'resume') {
-      await forget($)
+    const { source, session_id: target } = e as { source?: unknown; session_id?: unknown }
+    if (source === 'resume' && typeof target === 'string' && target !== '' && await onResume($, target)) {
       await refresh($, null, lister($))
     }
     return next(e)
