@@ -1,4 +1,4 @@
-# Review round 2: the fix-review lane on 5f6bb91 (ruled W3R2: A)
+# Review round 2: the fix-review lane on 5f6bb91 (ruled W3-R2: A)
 
 Pre-round head: `5f6bb91` (with `044a6da`, plans only). Report: `reports/fix1/report.md`. The round's diff against `5f6bb91` is `reports/w3/round2-diff.patch` (3 files, 117 insertions, 11 deletions). It stays local.
 
