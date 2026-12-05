@@ -3031,6 +3031,64 @@ describe('skills-4zmj: the session shows its own ticket', () => {
     expect(await rows($)).toEqual(['new-1 · trivial'])
   })
 
+  // Round 3, fix2-N1: the alias lookup waits on a stat; what lands meanwhile wins.
+  const slowAlias = (files: Map<string, any>, extra: Record<string, unknown> = {}) => {
+    const held = { release: null as (() => void) | null }
+    const options = { trees: [ROOT], links: { '/alias': ROOT }, ...extra,
+      after: async (e: any) => {
+        if (e.tool === 'Write' && String(e.file_path).startsWith('/alias/')) files.set(`${ROOT}${String(e.file_path).slice(6)}`, { text: e.content, mtimeMs: STARTED + 9 })
+      },
+      hold: { 'fs.stat': (e: any) => (e.path === '/alias/.shawarma' && held.release === null ? new Promise<undefined>(r => { held.release = () => r(undefined) }) : undefined) } }
+    return { held, options }
+  }
+  const spinUntil = async (clock: any, cond: () => boolean) => { for (let i = 0; i < 50 && !cond(); i++) await clock.advance(0) }
+
+  test('W3-20 round 3 fix2-N1 a skill call that lands while an alias write is resolved wins', { options: HIDE }, async ($, on) => {
+    const files = two()
+    const { held, options } = slowAlias(files)
+    const clock = world(on, files, ROOT, [], new Set(), options)
+    await skill($, 'plan https://tracker/1')
+    const w = write($, '/alias/.shawarma/active-new-1', 'new-1\ntrivial\n')
+    await spinUntil(clock, () => held.release !== null)
+    expect(held.release).not.toBe(null)
+    await skill($, 'run main-1')
+    held.release!(); await w
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+  })
+
+  test('W3-21 round 3 fix2-N1 a /resume that lands while an alias write is resolved: the write is not stored under the resumed id', { options: HIDE }, async ($, on) => {
+    const files = two()
+    const store = new Map<string, unknown>([['ticket:X', { ticket: 'main-1', at: STARTED }]])
+    let id = 'Y'
+    const { held, options } = slowAlias(files, { store, id: () => id })
+    const clock = world(on, files, ROOT, [], new Set(), options)
+    on('classic.SessionStart', () => ({}) as any)
+    await skill($, 'plan https://tracker/1')
+    const w = write($, '/alias/.shawarma/active-new-1', 'new-1\ntrivial\n')
+    await spinUntil(clock, () => held.release !== null)
+    expect(held.release).not.toBe(null)
+    await $.classic.SessionStart({ source: 'resume', session_id: 'X' } as any)
+    held.release!(); await w
+    id = 'X'; await bash($, 'true')
+    expect(await rows($)).toEqual(['main-1 · trivial'])
+    expect((store.get('ticket:X') as any)?.ticket).toBe('main-1')
+  })
+
+  test('W3-22 round 3 fix2-N1 a direct write that lands while an alias write is resolved wins', { options: HIDE }, async ($, on) => {
+    const files = two()
+    const { held, options } = slowAlias(files)
+    const clock = world(on, files, ROOT, [], new Set(), options)
+    await skill($, 'plan https://tracker/1')
+    const w = write($, '/alias/.shawarma/active-new-1', 'new-1\ntrivial\n')
+    await spinUntil(clock, () => held.release !== null)
+    expect(held.release).not.toBe(null)
+    await write($, `${ROOT}/.shawarma/active-b-1`, 'b-1\ntrivial\n')
+    held.release!(); await w
+    await bash($, 'true')
+    expect(await rows($)).toEqual(['b-1 · trivial'])
+  })
+
   test('W3-18 round 2 fix1-F3 a Skill result whose deny is undefined is not a refusal', { options: HIDE }, async ($, on) => {
     let n = 0
     world(on, two(), ROOT, [], new Set(), { hold: { 'tool.call': (e: any) => (e.tool === 'Skill' && n++ === 0 ? Promise.resolve({ result: 'ok', deny: undefined }) : undefined) } })
