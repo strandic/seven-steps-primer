@@ -237,12 +237,16 @@ async function settle($: EngineInterface, found: readonly Found[], wrote: Wrote,
     let taken = now0.ticket !== null && listed.has(now0.ticket) ? now0.ticket
       : paths.map(one => byPath.get(one)).find((one): one is string => one !== undefined)
     // Round 2, fix1-F2: a path through a link alias of a tree (`/tmp` for git's `/private/tmp`): its directory's real path.
+    let isAlias = false
     for (const one of taken === undefined ? paths : []) {
       const at = one.lastIndexOf('/')
       const real = await realOf($, one.slice(0, at) || '/')
       taken = real === null ? undefined : byPath.get(under(real, one.slice(at + 1)))
-      if (taken !== undefined) break
+      isAlias = taken !== undefined
+      if (isAlias) break
     }
+    // Round 3, fix2-N1: a skill call, a resume or another write may have landed during the stat; it wins.
+    if (isAlias && (wrote.seq !== skillSeq || !(await ownNow($)).isArmed)) taken = undefined
     if (taken !== undefined) await setOwn($, { ticket: taken, isArmed: false })
   }
   const mine = own
