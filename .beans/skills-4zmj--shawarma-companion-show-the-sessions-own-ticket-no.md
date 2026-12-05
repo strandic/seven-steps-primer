@@ -1,7 +1,7 @@
 ---
 # skills-4zmj
 title: 'shawarma-companion: show the session''s own ticket, not every run in the worktrees it claims; hide other runs by default'
-status: in-progress
+status: completed
 priority: normal
 type: feature
 tags:
@@ -99,3 +99,7 @@ Defaults standing (strike one to rule): W3-D3 the typed command's answer waits f
 Follow-ups at merge (§5): close skills-blde, skills-s475, skills-7y7p, skills-79iv, skills-cq6n; re-read the skills-5w5c follow-ups; propose tickets for S2 (a marker past the 50-tree cap) and Q4 (when the engine reports Bash changed files). Owner question pending: a short hash to name a tree or marker path in the band or pane (a new ticket once the owner says which).
 
 Gate readings and the PR link are in the PR body.
+
+## Merged (2026-12-05)
+
+PR 24 (https://github.com/strandic/skills/pull/24) merged as eae64bf; shawarma-companion 0.4.0. Post-merge `check_pr.py … --merged eae64bf --base b2ac905 --tests-commit f7af72e` → PASS. Follow-ups: skills-djez, skills-4paj filed; skills-blde, skills-s475, skills-7y7p, skills-79iv, skills-cq6n scrapped (claims removed); the skills-5w5c follow-ups are all about claims, so none remain. Lessons added to docs/plans/lessons.md on local main.
