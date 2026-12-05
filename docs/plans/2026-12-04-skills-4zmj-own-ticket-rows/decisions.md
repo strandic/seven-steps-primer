@@ -30,3 +30,4 @@
 2026-12-05 | W3R3 RULING | A: commit review round 3 (fix2-N1: re-check after the alias lookup); a fresh review lane on that fix only before the gate | reco A; owner: "Go with reco"
 2026-12-05 | W3D5 DEFAULT | while armed, each written marker path outside the listed trees costs one lookup, in turn, up to 2 s each (fix2-N2) | a limit on a line the PR adds; accepted with W3R3
 2026-12-05 | W3D6 DEFAULT | overlapping refreshes: the last to end may publish an older scan until the next refresh (pre-existing) | found in round 3; accepted with W3R3
+2026-12-05 | W3D7 DEFAULT | a skill call sets the ticket before it bumps the write sequence; an alias lookup answering during that one state write can still override it (fix3-R1) | a narrow gap on lines the PR adds; a fix would be a fourth review round; listed at the gate stop

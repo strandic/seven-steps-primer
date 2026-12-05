@@ -24,3 +24,15 @@ Pre-round head: `ede96e2` (with `09a927b`, plans only). Report: `reports/fix2/re
 | fix2-N9 a direct match beats an earlier alias match in one call | DECLINE pre-existing (observation) | none | — |
 | fix2-N10 a tree whose `.shawarma` is itself a link | DECLINE pre-existing | none | — |
 | overlapping refreshes publish an older scan (found in this round) | DECLINE pre-existing | none | the next refresh shows it |
+
+## Fix-review lane 3 on 93501f7 (`reports/fix3/report.md`)
+
+N1 closed: B10, B10b, B14, C3, C4, C7 right on the fix, wrong on the control; W3-20 to W3-22 fail on the control (`387 pass / 3 fail`); each re-check condition pinned by a test. Suite `390 pass / 0 fail`, validate passed, tsc exit 0 (lane's readings).
+
+| finding | label | change |
+|---|---|---|
+| fix3-R1 a skill call sets the ticket before it bumps `skillSeq`; an alias stat answering during that state write still overrides it | DEFAULT (a limit reproduced on lines the PR adds; the gap is one `$.state` write; a fix is a fourth round) | none |
+| fix3-C5b the 15 s check disarms on the own ticket during the stat; the alias write is dropped | DECLINE false-positive (the intended rule: a listed own ticket stops the watch) | none |
+| fix3-C2 a hot reload during the stat after a skill call drops the alias write | DECLINE false-positive (direct writes behave the same on both commits, C2d) | none |
+| fix3-C11 overlapping refreshes publish an older scan | DEFAULT, already W3D6 | none |
+| fix3-N2 cost | DEFAULT, already W3D5 | none |
