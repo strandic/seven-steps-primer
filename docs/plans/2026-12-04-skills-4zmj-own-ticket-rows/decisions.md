@@ -27,3 +27,6 @@
 2026-12-05 | W3R2 RULING | A: commit review round 2 as is (fix1-F1 resume bound to the event's session, F2 alias real path, F3 deny set, F6 README); a fresh review lane on the fix commit before the gate | reco A; owner: "Go with reco"
 2026-12-05 | W3D3 DEFAULT | the typed command's answer waits for the band's update, as the Skill path does (fix1-F4) | the command itself runs first; accepted with W3R2
 2026-12-05 | W3D4 DEFAULT | a hot reload between a `/resume` and the id change may bring the old ticket back (fix1-F5) | a narrow window; `leaving` is a module variable; accepted with W3R2
+2026-12-05 | W3R3 RULING | A: commit review round 3 (fix2-N1: re-check after the alias lookup); a fresh review lane on that fix only before the gate | reco A; owner: "Go with reco"
+2026-12-05 | W3D5 DEFAULT | while armed, each written marker path outside the listed trees costs one lookup, in turn, up to 2 s each (fix2-N2) | a limit on a line the PR adds; accepted with W3R3
+2026-12-05 | W3D6 DEFAULT | overlapping refreshes: the last to end may publish an older scan until the next refresh (pre-existing) | found in round 3; accepted with W3R3
