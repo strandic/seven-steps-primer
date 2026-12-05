@@ -24,3 +24,6 @@
 2026-12-05 | D9 RULING | A: the name cap is 255 UTF-16 units of `active-<ticket>` (APFS and NTFS count units; ext4's 255 bytes is stricter); args start `plan` or `run`, no leading space | reco A; reverses D9; owner: "Go with reco"
 2026-12-05 | W3D1 RULING | -: a Skill call may wait up to 2 s per stalled store or session call, as tool calls do (3b-F3) | reco -; owner: "Go with reco"
 2026-12-05 | W3D2 RULING | -: the 15 s check's settle, the isError check on Bash, and a relative path with no cwd stay unpinned (3b O28, O37, O38) | reco -; owner: "Go with reco"
+2026-12-05 | W3R2 RULING | A: commit review round 2 as is (fix1-F1 resume bound to the event's session, F2 alias real path, F3 deny set, F6 README); a fresh review lane on the fix commit before the gate | reco A; owner: "Go with reco"
+2026-12-05 | W3D3 DEFAULT | the typed command's answer waits for the band's update, as the Skill path does (fix1-F4) | the command itself runs first; accepted with W3R2
+2026-12-05 | W3D4 DEFAULT | a hot reload between a `/resume` and the id change may bring the old ticket back (fix1-F5) | a narrow window; `leaving` is a module variable; accepted with W3R2
